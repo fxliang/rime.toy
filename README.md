@@ -1,0 +1,79 @@
+# rime.toy · Rust
+
+rime.toy 的 Rust 重构版本，仅面向 Windows，使用 Rime 输入法引擎。主程序负责输入和引擎，独立 UI 进程负责候选窗，通过 named pipe 通信。
+
+当前使用 WeaselUI 兼容的 `legacy` 后端，内部基于 DirectComposition / Direct2D / DirectWrite，支持横排、竖排、竖排文字及全屏布局。host 与 UI 分别使用 TOML 配置，支持字体、主题、方案和应用样式覆盖。
+
+项目仍在迁移中，真实应用、跨 DPI 和桌面交互尚未完成全面验收，TSF 输入服务尚未实现。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及具体方案均未确定。已知兼容问题见[复核报告](docs/legacy-review.md)。
+
+## 构建运行
+
+仅支持 Windows。需要 Rust MSVC、Visual Studio C++ 工具链和 Windows SDK、libclang，以及 7-Zip 24 或更新版。x86/x64 host 构建还需要 MSVC x64/x86 的 MASM 工具。
+
+在 PowerShell 中运行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release
+```
+
+脚本按 Rust host 架构下载并校验官方 librime 1.19.0，生成：
+
+```text
+target/<target>/release/
+├── rime.toy.exe          # 主程序，运行此文件
+├── rime.toy.ui.exe       # UI，由主程序自动启动
+├── rime.dll
+├── shared/              # 引擎方案与词典
+├── rime.toy.toml         # host 配置
+└── rime.toy.ui.toml      # UI 配置
+```
+
+主程序与 UI 必须成套使用。脚本仅在配置缺失时复制示例，不覆盖已有设置或根目录运行 EXE。
+
+指定架构或运行测试：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target i686-pc-windows-msvc
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1
+```
+
+`-Target` 支持 `i686-pc-windows-msvc`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`，需安装对应 Rust target 和 MSVC 工具。x86/x64 已完成构建测试，ARM64 尚未完成项目验证。依赖准备、交叉编译及 UI 单独构建见[构建指南](docs/guide.md#构建验证)。
+
+## 配置使用
+
+修改运行 EXE 旁的 `.toml`：
+
+| 文件 | 用途 | 示例 |
+| --- | --- | --- |
+| `rime.toy.toml` | 引擎、定位、应用选项、文件监视 | [host 示例](rime.toy.toml.example) |
+| `rime.toy.ui.toml` | 后端、字体、布局、配色、样式覆盖 | [UI 示例](rime.toy.ui.toml.example) |
+
+前端不使用 `weasel.yaml`；librime 的方案和词典仍使用 YAML。`legacy` 表示兼容旧 WeaselUI 的语义，不表示弃用。
+
+在 host TOML 顶层、所有表之前配置 UI 热重载：
+
+```toml
+watch_files = ["rime.toy.toml", "rime.toy.ui.toml"]
+```
+
+托盘左键切换中英文，右键可选择方案、调整位置、同步、重新部署和重启。详细的字体、主题、方案/应用覆盖及排查方法见[配置与使用指南](docs/guide.md)。
+
+## 源码与文档
+
+```text
+src/
+├── host/        # 输入处理、托盘、配置和 UI 生命周期
+├── candidate/   # UI 进程入口
+├── protocol/    # model 和通信契约
+├── transport/   # 进程内通道与 named pipe
+├── rime/        # librime adapter
+└── ui/          # UI 基座和后端
+```
+
+- [配置与使用指南](docs/guide.md)：详细示例、构建选项、热重载与诊断
+- [架构与数据流](docs/architecture.md)：模块职责、所有权和进程通信
+- [UI 迁移进度](docs/ui-migration.md)：已完成项、差异与后续任务
+- [构建验证记录](docs/build-validation.md)与[桌面验收清单](docs/desktop-acceptance.md)
+- [仓库说明](docs/repository.md)：独立历史的 `rust` 分支 worktree、构建产物与本地文件
+
+CI 使用 x86、x64、ARM64 矩阵构建；分支推送或手动构建成功后更新 `latest` 预发布，`v*` tag 发布对应版本，PR 仅验证。详见[CI 与发版](docs/guide.md#ci-与发版)。许可证沿用原项目的 [GPLv3](LICENSE.txt)，依赖与随包数据另见[第三方声明](THIRD-PARTY-NOTICES.md)。

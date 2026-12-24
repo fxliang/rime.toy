@@ -1,0 +1,96 @@
+//! Backend-neutral Rime model and interfaces for interchangeable candidate UIs.
+
+pub mod backends;
+pub mod config;
+mod controller;
+mod session;
+
+pub use crate::protocol::view::UiAction;
+pub use controller::UiController;
+pub use session::{UiSession, UiSessionError};
+
+use crate::protocol::model::UiModel;
+use serde::{Deserialize, Serialize};
+
+/// A candidate-window implementation. Layout, styling, and rendering are owned
+/// by each backend; custom backends receive only the engine's UI-neutral model.
+pub trait UiBackend {
+    type Error;
+
+    fn name(&self) -> &'static str;
+    fn update(&mut self, model: &UiModel) -> Result<(), Self::Error>;
+    /// Mapping of the last successfully presented surface. No styles cross IPC.
+    fn navigation_map(&self) -> crate::protocol::view::NavigationMap {
+        Default::default()
+    }
+    fn handle_pointer(&mut self, _event: PointerEvent) -> Option<UiAction> {
+        None
+    }
+    /// Local interaction changed presentation without an engine action.
+    fn take_repaint_request(&mut self) -> bool {
+        false
+    }
+}
+
+/// Screen coordinates supplied by the platform; interpretation belongs to the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PointerEvent {
+    LeftPress { x: i32, y: i32 },
+    LeftRelease { x: i32, y: i32 },
+    Cancel,
+    Move { x: i32, y: i32 },
+    LeftClick { x: i32, y: i32 },
+    Wheel { x: i32, y: i32, delta: i16 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::model::{InputContext, InputStatus, Rect};
+
+    #[derive(Default)]
+    struct ModelOnlyBackend {
+        updates: Vec<UiModel>,
+    }
+
+    impl UiBackend for ModelOnlyBackend {
+        type Error = std::convert::Infallible;
+
+        fn name(&self) -> &'static str {
+            "model-only-test"
+        }
+
+        fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
+            self.updates.push(model.clone());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn custom_backend_receives_only_engine_model_and_optional_position() {
+        let mut ui = UiController::new(ModelOnlyBackend::default());
+        let context = InputContext {
+            preedit: crate::protocol::model::Text::new("hello"),
+            ..InputContext::default()
+        };
+        let status = InputStatus {
+            schema_id: "test".into(),
+            ..InputStatus::default()
+        };
+        ui.update(context.clone(), status.clone()).unwrap();
+        ui.update_input_position(Rect {
+            x: 12.0,
+            y: 34.0,
+            width: 1.0,
+            height: 1.0,
+        });
+
+        let backend = ui.backend();
+        assert_eq!(backend.updates[0].context, context);
+        assert_eq!(backend.updates[0].status, status);
+        assert_eq!(
+            backend.updates.last().unwrap().input_position.unwrap().x,
+            12.0
+        );
+    }
+}

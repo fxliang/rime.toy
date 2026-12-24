@@ -1,0 +1,98 @@
+use super::{PointerEvent, UiAction, UiBackend};
+use crate::protocol::model::{InputContext, InputStatus, Rect, UiModel};
+
+/// Owns the active renderer and forwards engine updates and caret placement.
+pub struct UiController<B: UiBackend> {
+    backend: B,
+    model: UiModel,
+    dirty: bool,
+}
+
+impl<B: UiBackend> UiController<B> {
+    pub fn new(backend: B) -> Self {
+        Self {
+            backend,
+            model: UiModel::default(),
+            dirty: false,
+        }
+    }
+
+    pub fn backend(&self) -> &B {
+        &self.backend
+    }
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
+    pub fn model(&self) -> &UiModel {
+        &self.model
+    }
+
+    /// Accept a host-issued snapshot without changing its action revision.
+    pub fn stage_model(&mut self, model: UiModel) {
+        self.model = model;
+        self.dirty = true;
+    }
+
+    pub fn replace_model(&mut self, mut model: UiModel) -> Result<(), B::Error> {
+        model.revision = self.model.revision.wrapping_add(1);
+        self.model = model;
+        self.dirty = true;
+        self.flush()
+    }
+
+    pub fn update(&mut self, context: InputContext, status: InputStatus) -> Result<(), B::Error> {
+        let mut model = self.model.clone();
+        model.context = context;
+        model.status = status;
+        self.replace_model(model)
+    }
+
+    pub fn update_input_position(&mut self, rect: Rect) -> Result<(), B::Error> {
+        self.stage_input_position(rect);
+        self.flush()
+    }
+
+    /// Latest snapshot wins; commit is deliberately never stored here.
+    pub fn stage_state(&mut self, context: InputContext, status: InputStatus) {
+        self.model.context = context;
+        self.model.status = status;
+        self.model.revision = self.model.revision.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    pub fn stage_input_position(&mut self, rect: Rect) {
+        self.model.input_position = Some(rect);
+        self.model.revision = self.model.revision.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    pub fn needs_refresh(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
+
+    /// Failed presentation retains the latest snapshot for an explicit retry.
+    pub fn flush(&mut self) -> Result<(), B::Error> {
+        if self.dirty {
+            self.backend.update(&self.model)?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
+    pub fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
+        // Old hit regions may refer to a different page or a hidden window.
+        if self.dirty {
+            return None;
+        }
+        let action = self.backend.handle_pointer(event);
+        if self.backend.take_repaint_request() {
+            self.dirty = true;
+        }
+        action
+    }
+}

@@ -1,0 +1,25 @@
+{
+  "version": "1.19.0",
+  "release": "https://github.com/rime/librime/releases/tag/1.19.0",
+  "download": "https://github.com/rime/librime/releases/download/1.19.0",
+  "architectures": {
+    "x86": {
+      "target": "i686-pc-windows-msvc",
+      "machine": 332,
+      "runtime": "c1af051ba4937dee04faa9ef3393a8cb4a48c436c917464887882d8973aebb69",
+      "deps": "992775d1a2b8105c124ad93760ef93f6e8819d753061ba5a6caab45bb0547d00"
+    },
+    "x64": {
+      "target": "x86_64-pc-windows-msvc",
+      "machine": 34404,
+      "runtime": "bbe49f598d85f6877637ddc912eb2915cc9e0d3901cf0853d64296ae6606e124",
+      "deps": "07723ebc2936dc0e711ed82551c3590348ebcd70cdf80ac76f3e747b5ddb09cc"
+    },
+    "arm64": {
+      "target": "aarch64-pc-windows-msvc",
+      "machine": 43620,
+      "runtime": "19a15f59c642dba1fbe6049ccd6ad7d5b8cb4f2eb83e1ff40671c4b90a1fd010",
+      "deps": "1c4af7342ccac69a2b89bb143212153e62ca9ded80357b39cba1cdfaaa332d8f"
+    }
+  }
+}

@@ -1,0 +1,54 @@
+param([switch]$Release, [string]$Target)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot "librime.ps1")
+$SavedInclude = $env:LIBRIME_INCLUDE_DIR
+$SavedLib = $env:LIBRIME_LIB_DIR
+Push-Location $Root
+try {
+    $Settings = Get-LibrimeSettings -Root $Root -Target $Target
+    Initialize-Librime $Settings
+    $env:LIBRIME_INCLUDE_DIR = Join-Path $Settings.Dist "include"
+    $env:LIBRIME_LIB_DIR = Join-Path $Settings.Dist "lib"
+    $TargetArgs = @("--target", $Settings.Target)
+
+    $Cargo = Get-Command cargo.exe -ErrorAction Stop
+    $Arguments = @("build", "--locked", "--bin", "rime-toy") + $TargetArgs
+    $Profile = "debug"
+    if ($Release) { $Arguments += "--release"; $Profile = "release" }
+    & $Cargo.Source @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    $UiArguments = @("build", "--locked", "--no-default-features", "--bin", "rime-toy-ui") + $TargetArgs
+    if ($Release) { $UiArguments += "--release" }
+    & $Cargo.Source @UiArguments
+    if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
+
+    $Output = Join-Path $Root "target\$($Settings.Target)\$Profile"
+    Copy-Item (Join-Path $Output "rime-toy.exe") (Join-Path $Output "rime.toy.exe") -Force
+    Copy-Item (Join-Path $Output "rime-toy-ui.exe") (Join-Path $Output "rime.toy.ui.exe") -Force
+    foreach ($Directory in @("bin", "lib")) {
+        $Source = Join-Path $Settings.Dist $Directory
+        if (Test-Path $Source) {
+            Get-ChildItem $Source -Filter "*.dll" -File | ForEach-Object {
+                Copy-Item $_.FullName -Destination $Output -Force
+            }
+        }
+    }
+    Copy-Item -Path (Join-Path $Root "shared") -Destination (Join-Path $Output "shared") -Recurse -Force
+    $Config = Join-Path $Output "rime.toy.toml"
+    if (-not (Test-Path $Config)) {
+        Copy-Item (Join-Path $Root "rime.toy.toml.example") $Config
+    }
+    $UiConfig = Join-Path $Output "rime.toy.ui.toml"
+    if (-not (Test-Path $UiConfig)) {
+        Copy-Item (Join-Path $Root "rime.toy.ui.toml.example") $UiConfig
+    }
+    Write-Host "Launch: $(Join-Path $Output 'rime.toy.exe')"
+    Write-Host "UI config: $UiConfig (existing settings preserved; edit this file, not .example)"
+} finally {
+    $env:LIBRIME_INCLUDE_DIR = $SavedInclude
+    $env:LIBRIME_LIB_DIR = $SavedLib
+    Pop-Location
+}
+

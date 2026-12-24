@@ -1,0 +1,644 @@
+# UI 独立读取；host watch_files 含本文件时保存后自动重载，否则托盘“重启 UI”生效。
+# legacy 表示继承旧 WeaselUI 的配置和呈现语义，不表示已弃用。
+backend = "legacy"
+
+# 可选：应用样式（全局 style → schema_styles → app_styles，原始字段逐层合并）。
+# 按 EXE 文件名精确匹配，忽略大小写；由 host 提供身份，UI 自行选择样式。
+# [backends.legacy.app_styles."WindowsTerminal.exe"]
+# font_point = 16
+# color_scheme = "dark_temple"
+# [backends.legacy.app_styles."WindowsTerminal.exe".layout]
+# type = "horizontal"
+# app_styles 只能写现有 style 字段，共享全局主题/字体资源；不写 ascii_mode 等引擎选项。
+
+# 可选：按 schema_id 精确匹配的样式覆盖（Rust TOML 入口，不读取 schema YAML）。
+# 未列出的字段继承全局 style；各方案独立从全局开始，切换时不会残留上一方案。
+# 下方字段直接写在 schema_styles.<id>，不要再套一层 style。
+# [backends.legacy.schema_styles."luna_pinyin"]
+# font_point = 18
+# color_scheme = "azure"
+# [backends.legacy.schema_styles."luna_pinyin".layout]
+# type = "horizontal"
+# margin_x = 16
+# color_scheme_dark 未覆盖时仍继承全局；要改变暗色主题需另行指定。
+# schema_styles 共用下方 font_files/font_aliases/preset_color_schemes，不支持在方案表里重定义它们。
+
+# 以下两项是 Rust 扩展，不是原 YAML 字段；默认不加载任何本地字体。
+[backends.legacy]
+# 路径相对于本 UI TOML；只在本进程使用，不安装到系统。
+# 写字体文件的真实路径，font_face 仍填写文件内部的字体族名称。
+font_files = []
+# font_files = ["fonts/MyFont.ttf", "fonts/MyCollection.ttc"]
+
+# 别名只映射单个字体族；忽略大小写，可串联，循环/重复/空名会报错。
+# 可在各角色 font_face 中写 "body:bold, Segoe UI Emoji:1f300:1faff"。
+[backends.legacy.font_aliases]
+# body = "Microsoft YaHei"
+# note = "Segoe UI"
+
+[backends.legacy.style]
+# 按顺序回退，最后追加系统字体回退；范围为十六进制 Unicode。
+# 字重、斜体和宽度作用于整个角色，例如 "Segoe UI:semi_bold:italic:condensed, Microsoft YaHei"。
+font_face = "Microsoft YaHei, Segoe UI Emoji:1f300:1faff"
+font_point = 14
+# 编码显示：composition（原始编码）、preview（提交预览）、preview_all（整页带标签/注释）。
+preedit_type = "composition"
+# 旧别名 text_orientation = "vertical" 等同启用 vertical_text；显式 layout.type 优先。
+# 可选 default / cleartype / grayscale / aliased。透明背景建议使用 default 或 grayscale。
+antialias_mode = "default"
+# label_font_face/comment_font_face 省略或留空时继承 font_face 和修饰。
+# label_font_point/comment_font_point 省略时继承 font_point；设为 0 隐藏相应内容。
+# label_font_face = "Segoe UI:semi_bold"
+# comment_font_face = "Segoe UI:italic, Microsoft YaHei"
+# label_font_point = 12
+# comment_font_point = 12
+# 至多一个字符串占位符，例如 "[%2s]"；%% 表示百分号。空格式隐藏序号。
+label_format = "%s."
+# 候选高亮标记：空字符串绘制短条；非空使用正文字体。主题须配置非透明 hilited_mark_color。
+mark_text = ""
+# false：滚轮逐项移动高亮，页边界由方案上下键处理；true：直接调用引擎翻页。
+paging_on_scroll = false
+# none 不处理悬停；hilite 改变引擎高亮；semi_hilite 仅绘制本地半透明背景/阴影。
+# 两种悬停模式都不提交文字；semi_hilite 保留引擎高亮及普通文字颜色。
+hover_type = "none"
+# 仅普通竖排：窗口因底部空间不足上翻时，反向排列候选与编码/AUX 块。
+# 逐项滚轮跟随视觉方向反转；直接翻页方向不变。横排、竖写、全屏不启用。
+vertical_auto_reverse = false
+# 普通竖排（含全屏）：从左到右为注释、正文、序号；不反转字形或正文排字方向。
+# 与 vertical_text_left_to_right（竖写列方向）独立，可与上翻反向排列组合。
+vertical_right_to_left = false
+# 显式开启后，左键点击会将屏幕截图写入剪贴板，并继续原有选择/翻页操作。
+# 点击当前高亮候选截该行，点击其他面板区域截整个窗口（含阴影留白）。
+click_to_capture = false
+# 翻页指示器只在候选及其编码或 AUX 文本同时存在、两色 alpha 都非零时显示。
+# 设前/后页的启用按钮分别使用 prevpage_color / nextpage_color；禁用侧使用 text_color。
+# 超过阈值的候选显示为前 N-1 个 UTF-16 单元 + ... + 末字；0 不缩写。
+candidate_abbreviate_length = 0
+horizontal = false
+vertical_text = false
+fullscreen = false
+vertical_text_left_to_right = false
+# 仅竖排文字：逐条向下排列，放不下下一条时换列。
+vertical_text_with_wrap = false
+# 中英文切换提示：icon_text 图文（全屏有文字时隐藏图标）、icon 仅图标、text 仅文字。
+# ascii_tip_mode 是本项目新增的 UI 选项，跟随鼠标仅对纯图标提示生效。
+ascii_tip_mode = "icon_text"
+ascii_tip_follow_cursor = false
+# 下方包含旧版全部 36 套主题；填表名，例如 azure / luna / dark_temple / flypy。
+color_scheme = "aqua"
+# color_scheme_dark = "dark_temple" # 可选：跟随 Windows 应用深色模式。
+
+[backends.legacy.style.layout]
+# 可选：vertical / horizontal / vertical_text，以及对应的 +fullscreen。
+# 全屏按当前工作区自动调整字号，忽略单条文字折行上限。
+# 显式 type 会覆盖上方三个布局布尔值；修改布尔值前应移除 type。
+# type = "vertical"
+# 两项都非零时按各自字号的百分比指定行高和基线（例如 125、96）。
+# 任一为 0 时，横写候选共用基线，竖写候选共用列中心线；多行/多列用自然间距。
+linespacing = 0
+baseline = 0
+# 两项都非零时按 align_type 对齐各角色；自动模式优先使用共同基线或中心线。
+align_type = "center"
+# margin 范围 -256..=256；任一轴为负时隐藏普通组字窗（编码和候选），键盘组字照常。
+# 纯 AUX/状态提示与 .default 方案菜单仍显示；其布局使用 margin 的绝对值并至少覆盖高亮 padding。
+# 例如 margin_x = -1；恢复为非负值即可重新显示候选。可用于上方 schema_styles 的 layout。
+margin_x = 12
+margin_y = 12
+spacing = 10
+candidate_spacing = 5
+hilite_spacing = 4
+# 简写 hilite_padding 同时设置 x/y；显式 x/y 优先，可删除下两项后用简写。
+hilite_padding_x = 2
+hilite_padding_y = 2
+min_width = 160
+min_height = 0
+# 非全屏：横向文字按 max_width 折行，竖排文字按 max_height 折列。
+# 0 表示单条文字不折行；候选之间的换行/换列仍受工作区限制。
+max_width = 0
+max_height = 0
+border_width = 3
+corner_radius = 4
+hilited_corner_radius = 4
+# circular 保持旧版圆弧；continuous 使用连续曲率 Bézier 圆角，观感接近 macOS。
+# corner_style = "continuous"
+# 阴影标准差（DIP）；0 关闭。偏移保留正负，负数向左/上。
+# shadow_radius = 6
+# shadow_offset_x = 0
+# shadow_offset_y = 3
+
+[backends.legacy.preset_color_schemes.aqua]
+author = "佛振 <chen.sst@gmail.com>"
+# hilited_mark_color = 0xffffff # 省略或透明时不显示、不占位；横写左侧，竖写上方。
+# prevpage_color = 0x999999 # 任一颜色省略或完全透明时不显示翻页按钮。
+# nextpage_color = 0x000000 # 首尾页禁用侧用 text_color，点击仅作用于启用的半侧。
+# color_format = "abgr" # 也支持 argb / rgba；默认沿用旧版通道顺序。
+# 阴影颜色默认透明。启用时还需在 style.layout 设置非零 shadow_radius。
+# shadow_color = "0x40000000"
+# hilited_shadow_color = "0x00000000"
+# hilited_candidate_shadow_color = "0x30000000"
+candidate_back_color = 0xeceeee
+# candidate_shadow_color = "0x00000000"
+name = "碧水／Aqua"
+text_color = 0x000000
+# 编码/辅助文本选区；省略时分别继承 text_color / back_color。
+hilited_text_color = 0xffffff
+hilited_back_color = 0xfa3a0a
+candidate_text_color = 0x000000
+back_color = 0xeceeee
+border_color = 0xe0e0e0
+label_color = 0x666666
+comment_text_color = 0x666666
+hilited_candidate_text_color = 0xffffff
+hilited_candidate_back_color = 0xfa3a0a
+
+[backends.legacy.preset_color_schemes.azure]
+name = "青天／Azure"
+author = "佛振 <chen.sst@gmail.com>"
+text_color = 0xffe8ca
+candidate_text_color = 0xfff8ee
+back_color = 0x8b4e01
+border_color = 0x8b4e01
+hilited_text_color = 0xfff8ee
+hilited_back_color = 0x8b4e01
+hilited_candidate_text_color = 0x7ffeff
+hilited_candidate_back_color = 0xa95e01
+comment_text_color = 0xc69664
+
+[backends.legacy.preset_color_schemes.luna]
+name = "明月／Luna"
+author = "佛振 <chen.sst@gmail.com>"
+text_color = 0x000000
+back_color = 0xffffff
+border_color = 0xcccccc
+hilited_text_color = 0x000000
+hilited_back_color = 0x7fffff
+hilited_candidate_text_color = 0xffffff
+hilited_candidate_back_color = 0x000000
+
+[backends.legacy.preset_color_schemes.ink]
+name = "墨池／Ink"
+author = "佛振 <chen.sst@gmail.com>"
+text_color = 0x000000
+back_color = 0xffffff
+border_color = 0x000000
+hilited_text_color = 0x000000
+hilited_back_color = 0xdddddd
+hilited_candidate_text_color = 0xffffff
+hilited_candidate_back_color = 0x000000
+
+[backends.legacy.preset_color_schemes.lost_temple]
+name = "孤寺／Lost Temple"
+author = "佛振 <chen.sst@gmail.com>, based on ir_black"
+text_color = 0xe8f3f6
+back_color = 0x444444
+border_color = 0x444444
+hilited_text_color = 0x82e6ca
+hilited_back_color = 0x222222
+hilited_candidate_text_color = 0x000000
+hilited_candidate_back_color = 0x82e6ca
+
+[backends.legacy.preset_color_schemes.dark_temple]
+name = "暗堂／Dark Temple"
+author = "佛振 <chen.sst@gmail.com>, based on ir_black"
+text_color = 0x92f6da
+candidate_text_color = 0xd8e3e6
+back_color = 0x222222
+border_color = 0x222222
+hilited_text_color = 0xffcf9a
+hilited_back_color = 0x222222
+hilited_candidate_text_color = 0x92f6da
+hilited_candidate_back_color = 0x333333
+comment_text_color = 0x606cff
+
+[backends.legacy.preset_color_schemes.starcraft]
+name = "星際我爭霸／StarCraft"
+author = "Contralisk <contralisk@gmail.com>, original artwork by Blizzard Entertainment"
+text_color = 0xccaa88
+candidate_text_color = 0x30bb55
+back_color = 0x000000
+border_color = 0x1010a0
+hilited_text_color = 0xfecb96
+hilited_back_color = 0x000000
+hilited_candidate_text_color = 0x60ffa8
+hilited_candidate_back_color = 0x000000
+
+[backends.legacy.preset_color_schemes.google]
+name = "谷歌／Google"
+author = "skoj <skoj@qq.com>"
+text_color = 0x666666
+candidate_text_color = 0x000000
+back_color = 0xFFFFFF
+border_color = 0xE2E2E2
+hilited_text_color = 0x000000
+hilited_back_color = 0xFFFFFF
+hilited_candidate_text_color = 0xFFFFFF
+hilited_candidate_back_color = 0xCE7539
+
+[backends.legacy.preset_color_schemes.solarized_rock]
+name = "曬經石／Solarized Rock"
+author = "Aben <tntaben@gmail.com>, based on Ethan Schoonover's Solarized color scheme"
+back_color = 0x362b00
+border_color = 0x362b00
+text_color = 0x009985
+hilited_text_color = 0x98a12a
+candidate_text_color = 0x969483
+hilited_candidate_text_color = 0xffffff
+hilited_candidate_back_color = 0x8236d3
+
+[backends.legacy.preset_color_schemes.tintin]
+name = "丁丁／ Tintin"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0xd99500
+border_color = 0xd99500
+label_color = 0xffffff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_text_color = 0xf7d891
+hilited_back_color = 0xd99500
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x2164f1
+
+[backends.legacy.preset_color_schemes.dota_2]
+name = "DOTA 2"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x120f10
+border_color = 0x120f10
+label_color = 0x5c758f
+hilited_text_color = 0x1841dd
+hilited_back_color = 0x120f10
+candidate_text_color = 0x5c758f
+comment_text_color = 0x5c758f
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x1841dd
+
+[backends.legacy.preset_color_schemes.brasil]
+name = "笆悉／Brasil"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x559311
+border_color = 0x559311
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x7d3617
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x16c7f7
+
+[backends.legacy.preset_color_schemes.doraemon]
+name = "銅鑼衛門／Doraemon"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x1200e5
+back_color = 0xffffff
+border_color = 0xe89f00
+label_color = 0xe89f00
+hilited_text_color = 0xffffff
+hilited_back_color = 0x1200e5
+candidate_text_color = 0xe89f00
+comment_text_color = 0xe89f00
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0xe89f00
+
+[backends.legacy.preset_color_schemes.espagna]
+name = "埃斯巴尼亞／España"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x230dc3
+border_color = 0x230dc3
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x2cb5f7
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x2cb5f7
+
+[backends.legacy.preset_color_schemes.gholabok]
+name = "胡蘿菔／Gholabok"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x2939e8
+border_color = 0x2939e8
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x437b00
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x3d6ded
+
+[backends.legacy.preset_color_schemes.kuma_shuzboz]
+name = "熊出沒／Kuma Shuzboz"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x000000
+back_color = 0x2db6f8
+border_color = 0x2db6f8
+label_color = 0xffffff
+hilited_text_color = 0x2db6f8
+hilited_back_color = 0xffffff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x000000
+
+[backends.legacy.preset_color_schemes.kuon]
+name = "琨／Kuon"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x70b33e
+border_color = 0x70b33e
+label_color = 0xffffff
+hilited_text_color = 0x70b33e
+hilited_back_color = 0xffffff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0x70b33e
+hilited_comment_text_color = 0x70b33e
+hilited_candidate_back_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.macau]
+name = "澳門／Macau"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x00d9ff
+back_color = 0x81a300
+border_color = 0x81a300
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x00d9ff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0x00d9ff
+hilited_comment_text_color = 0x00d9ff
+hilited_candidate_back_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.nba]
+name = "NBA"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0xb76a00
+border_color = 0xb76a00
+label_color = 0xffffff
+hilited_text_color = 0x541ed7
+hilited_back_color = 0xffffff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x541ed7
+
+[backends.legacy.preset_color_schemes.ps4]
+name = "遊驛四／PS4"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x000000
+border_color = 0x000000
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x575759
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0xe89f00
+
+[backends.legacy.preset_color_schemes.skype]
+name = "斯蓋普／Skype"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0xefad00
+border_color = 0xefad00
+label_color = 0xffffff
+hilited_text_color = 0xefad00
+hilited_back_color = 0xffffff
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xefad00
+hilited_comment_text_color = 0xefad00
+hilited_candidate_back_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.xbox_silver]
+name = "銀色叉盒／Xbox Silver"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x1fc28d
+back_color = 0xefeeee
+border_color = 0xefeeee
+label_color = 0x5bf0b5
+hilited_text_color = 0xffffff
+hilited_back_color = 0x5bf0b5
+candidate_text_color = 0x1fc28d
+comment_text_color = 0x1fc28d
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x448c28
+
+[backends.legacy.preset_color_schemes.youtube]
+name = "YouTube"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x000000
+back_color = 0xdedede
+border_color = 0xdedede
+label_color = 0x000000
+hilited_text_color = 0x230dc3
+hilited_back_color = 0xffffff
+candidate_text_color = 0x000000
+comment_text_color = 0x000000
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x230dc3
+
+[backends.legacy.preset_color_schemes.so_young]
+name = "致青春／So Young"
+author = "五磅兔 <zcunlin@foxmail.com>"
+text_color = 0x8236d3
+back_color = 0xe3f6fd
+border_color = 0xd5e8ee
+label_color = 0xa1a193
+candidate_text_color = 0x837b65
+comment_text_color = 0xd28b26
+hilited_text_color = 0x969483
+hilited_back_color = 0xd5e8ee
+hilited_candidate_text_color = 0xd5e8ee
+hilited_comment_text_color = 0xd5e8ee
+hilited_candidate_back_color = 0x98a12a
+
+[backends.legacy.preset_color_schemes.smurfs]
+name = "藍精靈／Smurfs"
+author = "skoj <skoj@qq.com>"
+text_color = 0xffffff
+back_color = 0xbf7817
+border_color = 0xf5ede0
+label_color = 0xbf7817
+hilited_text_color = 0xdbbc6d
+hilited_back_color = 0xbf7817
+candidate_text_color = 0xf6f6f6
+comment_text_color = 0xf6f6f6
+hilited_candidate_text_color = 0xf6f6f6
+hilited_comment_text_color = 0xf6f6f6
+hilited_candidate_back_color = 0xdbbc6d
+
+[backends.legacy.preset_color_schemes.wii]
+name = "Wii"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0x575759
+back_color = 0xefefef
+border_color = 0xefefef
+label_color = 0xcac9c8
+hilited_text_color = 0xffcc33
+hilited_back_color = 0xefefef
+candidate_text_color = 0x575759
+comment_text_color = 0xcac9c8
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0xffcc33
+
+[backends.legacy.preset_color_schemes.android]
+name = "安卓／Android"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x99731c
+border_color = 0x99731c
+label_color = 0xc18835
+hilited_text_color = 0x50c4a8
+hilited_back_color = 0x99731c
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x50c4a8
+
+[backends.legacy.preset_color_schemes.cool_breeze]
+name = "清風／Cool Breeze"
+author = "skoj <skoj@qq.com>"
+text_color = 0x0000FF
+back_color = 0xFFFBFB
+border_color = 0xFFAAAA
+hilited_text_color = 0x0000CE
+hilited_back_color = 0xFFFBFB
+candidate_text_color = 0x009100
+hilited_candidate_text_color = 0x6F003A
+hilited_candidate_back_color = 0xFFD6AC
+
+[backends.legacy.preset_color_schemes.google_plus]
+name = "Google+"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xcac9c8
+back_color = 0xffffff
+border_color = 0x394bdd
+label_color = 0xcac9c8
+hilited_text_color = 0x394bdd
+hilited_back_color = 0xffffff
+candidate_text_color = 0x394bdd
+comment_text_color = 0xcac9c8
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0x394bdd
+
+[backends.legacy.preset_color_schemes.modern_warfare]
+name = "現代戰爭／Modern Warfare"
+author = "P1461"
+text_color = 0x14bc70
+back_color = 0x0a1b0d
+border_color = 0x4bad83
+hilited_text_color = 0xfbfdfc
+hilited_back_color = 0x030e06
+candidate_text_color = 0xabfedc
+comment_text_color = 0xfcfdfb
+hilited_candidate_text_color = 0xabfedc
+hilited_candidate_back_color = 0x676f63
+
+[backends.legacy.preset_color_schemes.brisk]
+name = "輕盈／Brisk"
+author = "skoj <skoj@qq.com>"
+text_color = 0x2238dc
+back_color = 0xffffff
+border_color = 0x333333
+hilited_text_color = 0x2238dc
+hilited_back_color = 0xffffff
+candidate_text_color = 0x575757
+hilited_candidate_text_color = 0x2238dc
+hilited_candidate_back_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.starcraft_ii]
+name = "星際爭霸Ⅱ／StarCraft Ⅱ"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xffffff
+back_color = 0x29190a
+border_color = 0x534b46
+label_color = 0xffffff
+hilited_text_color = 0xffffff
+hilited_back_color = 0x17100a
+candidate_text_color = 0xffffff
+comment_text_color = 0xffffff
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0xefad1e
+
+[backends.legacy.preset_color_schemes.steam]
+name = "Steam"
+author = "Patricivs <ipatrickmac@me.com>"
+text_color = 0xcd8c52
+back_color = 0x141617
+border_color = 0x353638
+label_color = 0xffffff
+hilited_text_color = 0xc9cfd1
+hilited_back_color = 0x141617
+candidate_text_color = 0xffffff
+comment_text_color = 0xa7a7a9
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xa7a7a9
+hilited_candidate_back_color = 0x594231
+
+[backends.legacy.preset_color_schemes.flypy]
+name = "小鹤飞扬／flypy"
+author = "Pal.lxk <Pal.lxk@gmail.com>"
+text_color = 0x000000
+back_color = 0xffffff
+border_color = 0xc6c6c6
+label_color = 0xff8000
+hilited_text_color = 0xff8000
+hilited_back_color = 0xffffff
+candidate_text_color = 0xff8000
+comment_text_color = 0xff8000
+hilited_candidate_text_color = 0x0000b0
+hilited_comment_text_color = 0x0000b0
+hilited_candidate_back_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.metroblue]
+name = "现代蓝／Metro Blue"
+author = "Prcuvu <prcuvu@gmail.com>"
+text_color = 0x000000
+back_color = 0xffffff
+border_color = 0xd77800
+label_color = 0x838383
+hilited_text_color = 0x000000
+hilited_back_color = 0xffffff
+candidate_text_color = 0x000000
+comment_text_color = 0x000000
+hilited_candidate_text_color = 0xffffff
+hilited_comment_text_color = 0xffffff
+hilited_candidate_back_color = 0xd77800
+hilited_label_color = 0xffffff
+
+[backends.legacy.preset_color_schemes.psionics]
+name = "幽能／Psionics"
+author = "雨過之後、佛振"
+text_color = 0xc2c2c2
+back_color = 0x444444
+border_color = 0x444444
+candidate_text_color = 0xeeeeee
+hilited_text_color = 0xeeeeee
+hilited_back_color = 0x444444
+# hilited_candidate_label_color = 0xfafafa # 旧版字段，渲染尚未实现，暂不启用。
+hilited_candidate_text_color = 0xfafafa
+hilited_candidate_back_color = 0xd8bf00
+comment_text_color = 0x808080
+hilited_comment_text_color = 0x444444

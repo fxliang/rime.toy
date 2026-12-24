@@ -1,0 +1,11 @@
+/target/
+/third_party/librime/
+/.cache/
+/log/
+/usr/
+/*.exe
+/*.dll
+/*.pdb
+/rime.toy*.toml
+/scripts/import-legacy-colors.py
+/AGENTS.md

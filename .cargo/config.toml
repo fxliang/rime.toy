@@ -1,0 +1,5 @@
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# scripts/build.ps1 and scripts/test.ps1 select target-specific librime paths.
+# Cargo [env] cannot select a different library directory for each --target.

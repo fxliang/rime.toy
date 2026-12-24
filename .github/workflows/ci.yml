@@ -1,0 +1,194 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [rust]
+    tags: ['v*']
+  pull_request:
+    branches: [rust]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+
+jobs:
+  build:
+    name: Windows ${{ matrix.arch }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86
+            target: i686-pc-windows-msvc
+            msvc: amd64_x86
+            run-tests: true
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            msvc: amd64
+            run-tests: true
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            msvc: amd64_arm64
+            run-tests: false
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Ensure ARM64 C++ tools
+        if: matrix.arch == 'arm64'
+        run: |
+          $VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $Component = "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+          $Existing = & $VsWhere -latest -products "*" -requires $Component -property installationPath
+          if (-not $Existing) {
+            $Install = & $VsWhere -latest -products "*" -property installationPath
+            if (-not $Install) { throw "Visual Studio not found." }
+            $Installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe"
+            $Process = Start-Process $Installer -ArgumentList @(
+              "modify", "--installPath", "`"$Install`"", "--add", $Component,
+              "--quiet", "--norestart", "--nocache"
+            ) -Wait -PassThru
+            if ($Process.ExitCode -notin @(0, 3010)) {
+              throw "ARM64 tool installation failed: $($Process.ExitCode)"
+            }
+          }
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.msvc }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: rustfmt, rust-docs
+
+      - name: Prepare build tools
+        run: |
+          choco upgrade 7zip --yes --no-progress
+          if ($LASTEXITCODE -notin @(0, 3010)) { throw "7-Zip installation failed." }
+          "$env:ProgramFiles\7-Zip" >> $env:GITHUB_PATH
+          $Clang = "$env:ProgramFiles\LLVM\bin"
+          if (-not (Test-Path "$Clang\libclang.dll")) { throw "libclang.dll not found." }
+          "LIBCLANG_PATH=$Clang" >> $env:GITHUB_ENV
+          # bindgen executes on the x64 build host even when the C++ target is x86/ARM64.
+          & "$Clang\clang.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "LLVM is unavailable." }
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.target }}
+          cache-on-failure: false
+
+      - name: Check formatting and build scripts
+        run: |
+          cargo.exe fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw "Rust format check failed." }
+          & ./tests/build_scripts.ps1
+          & ./scripts/check-licenses.ps1
+          & ./tests/license_inventory.ps1
+
+      - name: Build release
+        run: ./scripts/build.ps1 -Release -Target '${{ matrix.target }}'
+
+      - name: Run tests
+        if: matrix.run-tests
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --all-targets --quiet -- --test-threads=1
+
+      - name: Compile ARM64 tests
+        if: ${{ !matrix.run-tests }}
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --all-targets --quiet
+
+      - name: Package
+        run: ./scripts/package.ps1 -Target '${{ matrix.target }}' -Version $env:PACKAGE_VERSION
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rime.toy-windows-${{ matrix.arch }}
+          path: |
+            target/packages/rime.toy-${{ env.PACKAGE_VERSION }}-windows-${{ matrix.arch }}.zip
+            target/packages/rime.toy-${{ env.PACKAGE_VERSION }}-windows-${{ matrix.arch }}.zip.sha256
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rime.toy-windows-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: Archive source and check release assets
+        env:
+          RELEASE_TAG: ${{ env.PACKAGE_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in x86 x64 arm64; do
+            test -f "artifacts/rime.toy-${RELEASE_TAG}-windows-${arch}.zip"
+          done
+          git archive --format=tar.gz --prefix=rime.toy-source/ \
+            --output="artifacts/rime.toy-${RELEASE_TAG}-source.tar.gz" HEAD
+
+      - name: Publish all architectures
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ env.PACKAGE_VERSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum *.zip *-source.tar.gz > SHA256SUMS
+          release_args=(--title "rime.toy $RELEASE_TAG" --prerelease=false --latest=true)
+          if [ "$RELEASE_TAG" = latest ]; then
+            release_args=(--title "Latest build" --prerelease --latest=false)
+            # Keep the rolling tag's source at the commit used by all matrix jobs.
+            if gh api "repos/$GH_REPO/git/ref/tags/latest" > /dev/null 2>&1; then
+              gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest" \
+                -f sha="$GITHUB_SHA" -F force=true
+            else
+              gh api --method POST "repos/$GH_REPO/git/refs" \
+                -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
+            fi
+          elif [[ "${RELEASE_TAG#v}" == *-* ]]; then
+            release_args=(--title "rime.toy $RELEASE_TAG" --prerelease --latest=false)
+          fi
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" ./*.zip ./*.sha256 ./*-source.tar.gz SHA256SUMS --clobber
+            gh release edit "$RELEASE_TAG" "${release_args[@]}"
+            if [ "$RELEASE_TAG" = latest ]; then
+              # Remove obsolete attachments left by earlier rolling builds.
+              while IFS= read -r asset; do
+                if [ ! -f "$asset" ]; then
+                  gh release delete-asset "$RELEASE_TAG" "$asset" --yes
+                fi
+              done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            fi
+          else
+            gh release create "$RELEASE_TAG" --verify-tag "${release_args[@]}" --generate-notes \
+              ./*.zip ./*.sha256 ./*-source.tar.gz SHA256SUMS
+          fi

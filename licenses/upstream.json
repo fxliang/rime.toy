@@ -1,0 +1,187 @@
+[
+  {
+    "repository": "rime/librime",
+    "ref": "1.19.0",
+    "path": "LICENSE",
+    "output": "native/librime.txt",
+    "commit": "49c36d6d1b637962900ac0be4e9fc78b5c09ef33",
+    "url": "https://github.com/rime/librime/blob/49c36d6d1b637962900ac0be4e9fc78b5c09ef33/LICENSE"
+  },
+  {
+    "repository": "google/leveldb",
+    "ref": "bb74ef739973a70ca9f0d90788a1da89b788c0ad",
+    "path": "LICENSE",
+    "output": "native/leveldb.txt",
+    "commit": "bb74ef739973a70ca9f0d90788a1da89b788c0ad",
+    "url": "https://github.com/google/leveldb/blob/bb74ef739973a70ca9f0d90788a1da89b788c0ad/LICENSE"
+  },
+  {
+    "repository": "google/leveldb",
+    "ref": "bb74ef739973a70ca9f0d90788a1da89b788c0ad",
+    "path": "AUTHORS",
+    "output": "native/leveldb-authors.txt",
+    "commit": "bb74ef739973a70ca9f0d90788a1da89b788c0ad",
+    "url": "https://github.com/google/leveldb/blob/bb74ef739973a70ca9f0d90788a1da89b788c0ad/AUTHORS"
+  },
+  {
+    "repository": "s-yata/marisa-trie",
+    "ref": "3e87d53b78e15f2f43783d5e376561a8c9722051",
+    "path": "COPYING.md",
+    "output": "native/marisa.txt",
+    "commit": "3e87d53b78e15f2f43783d5e376561a8c9722051",
+    "url": "https://github.com/s-yata/marisa-trie/blob/3e87d53b78e15f2f43783d5e376561a8c9722051/COPYING.md"
+  },
+  {
+    "repository": "jbeder/yaml-cpp",
+    "ref": "56e3bb550c91fd7005566f19c079cb7a503223cf",
+    "path": "LICENSE",
+    "output": "native/yaml-cpp.txt",
+    "commit": "56e3bb550c91fd7005566f19c079cb7a503223cf",
+    "url": "https://github.com/jbeder/yaml-cpp/blob/56e3bb550c91fd7005566f19c079cb7a503223cf/LICENSE"
+  },
+  {
+    "repository": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "LICENSE",
+    "output": "native/opencc.txt",
+    "commit": "025f371dc76b598d77384fbdab90c937471844d8",
+    "url": "https://github.com/BYVoid/OpenCC/blob/025f371dc76b598d77384fbdab90c937471844d8/LICENSE"
+  },
+  {
+    "repository": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "AUTHORS",
+    "output": "native/opencc-authors.txt",
+    "commit": "025f371dc76b598d77384fbdab90c937471844d8",
+    "url": "https://github.com/BYVoid/OpenCC/blob/025f371dc76b598d77384fbdab90c937471844d8/AUTHORS"
+  },
+  {
+    "repository": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "deps/darts-clone-0.32h/COPYING.md",
+    "output": "native/darts-clone.txt",
+    "commit": "025f371dc76b598d77384fbdab90c937471844d8",
+    "url": "https://github.com/BYVoid/OpenCC/blob/025f371dc76b598d77384fbdab90c937471844d8/deps/darts-clone-0.32h/COPYING.md"
+  },
+  {
+    "repository": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "deps/marisa-0.3.1/COPYING.md",
+    "output": "native/opencc-marisa.txt",
+    "commit": "025f371dc76b598d77384fbdab90c937471844d8",
+    "url": "https://github.com/BYVoid/OpenCC/blob/025f371dc76b598d77384fbdab90c937471844d8/deps/marisa-0.3.1/COPYING.md"
+  },
+  {
+    "repository": "Tencent/rapidjson",
+    "ref": "v1.1.0",
+    "path": "license.txt",
+    "output": "native/rapidjson.txt",
+    "commit": "f54b0e47a08782a6131cc3d60f94d038fa6e0a51",
+    "url": "https://github.com/Tencent/rapidjson/blob/f54b0e47a08782a6131cc3d60f94d038fa6e0a51/license.txt"
+  },
+  {
+    "repository": "boostorg/boost",
+    "ref": "boost-1.92.0",
+    "path": "LICENSE_1_0.txt",
+    "output": "native/boost.txt",
+    "commit": "afdfa32505af73e3d208144b3f623f0096cb62b6",
+    "url": "https://github.com/boostorg/boost/blob/afdfa32505af73e3d208144b3f623f0096cb62b6/LICENSE_1_0.txt"
+  },
+  {
+    "repository": "hchunhui/librime-lua",
+    "ref": "e4f42df",
+    "path": "LICENSE",
+    "output": "native/librime-lua.txt",
+    "commit": "e4f42df4b6fe12c448926cf6d0a46fe594d92d9f",
+    "url": "https://github.com/hchunhui/librime-lua/blob/e4f42df4b6fe12c448926cf6d0a46fe594d92d9f/LICENSE"
+  },
+  {
+    "repository": "hchunhui/librime-lua",
+    "ref": "9e5bb71db1544913f8005dadc3df8439c00d08b7",
+    "path": "lua5.4/lua.h",
+    "extract": "lua-license",
+    "output": "native/lua.txt",
+    "commit": "9e5bb71db1544913f8005dadc3df8439c00d08b7",
+    "url": "https://github.com/hchunhui/librime-lua/blob/9e5bb71db1544913f8005dadc3df8439c00d08b7/lua5.4/lua.h"
+  },
+  {
+    "repository": "lotem/librime-octagram",
+    "ref": "57d18b9",
+    "path": "LICENSE",
+    "output": "native/librime-octagram.txt",
+    "commit": "57d18b9f58e5284bd891d559f6bdd16cf60341e9",
+    "url": "https://github.com/lotem/librime-octagram/blob/57d18b9f58e5284bd891d559f6bdd16cf60341e9/LICENSE"
+  },
+  {
+    "repository": "rime/librime-predict",
+    "ref": "920bd41",
+    "path": "LICENSE",
+    "output": "native/librime-predict.txt",
+    "commit": "920bd41ebf6f9bf6855d14fbe80212e54e749791",
+    "url": "https://github.com/rime/librime-predict/blob/920bd41ebf6f9bf6855d14fbe80212e54e749791/LICENSE"
+  },
+  {
+    "repository": "rime/rime-prelude",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/prelude.txt",
+    "commit": "f84155789a78912f7b7dada7549618a7146345b7",
+    "url": "https://github.com/rime/rime-prelude/blob/f84155789a78912f7b7dada7549618a7146345b7/LICENSE"
+  },
+  {
+    "repository": "rime/rime-luna-pinyin",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/luna-pinyin.txt",
+    "commit": "f37b542c8cc41e79682e5e3040154ce6e3f17ff8",
+    "url": "https://github.com/rime/rime-luna-pinyin/blob/f37b542c8cc41e79682e5e3040154ce6e3f17ff8/LICENSE"
+  },
+  {
+    "repository": "rime/rime-bopomofo",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/bopomofo.txt",
+    "commit": "03edcf12bc5bcabf79a876eefc849943e8323eda",
+    "url": "https://github.com/rime/rime-bopomofo/blob/03edcf12bc5bcabf79a876eefc849943e8323eda/LICENSE"
+  },
+  {
+    "repository": "rime/rime-cangjie",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/cangjie.txt",
+    "commit": "09f8650c378229eeeb720f8e4a00eccb36175382",
+    "url": "https://github.com/rime/rime-cangjie/blob/09f8650c378229eeeb720f8e4a00eccb36175382/LICENSE"
+  },
+  {
+    "repository": "rime/rime-stroke",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/stroke.txt",
+    "commit": "f82e1d854e8bed022a743e6bbdeb798b6193ce07",
+    "url": "https://github.com/rime/rime-stroke/blob/f82e1d854e8bed022a743e6bbdeb798b6193ce07/LICENSE"
+  },
+  {
+    "repository": "rime/rime-terra-pinyin",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/terra-pinyin.txt",
+    "commit": "9883eb491ee51be286767c48999a47b6749fdba6",
+    "url": "https://github.com/rime/rime-terra-pinyin/blob/9883eb491ee51be286767c48999a47b6749fdba6/LICENSE"
+  },
+  {
+    "repository": "rime/rime-essay",
+    "ref": "master",
+    "path": "LICENSE",
+    "output": "data/essay.txt",
+    "commit": "231c194e114d0cdd33cb8efb436d31faac55b8bc",
+    "url": "https://github.com/rime/rime-essay/blob/231c194e114d0cdd33cb8efb436d31faac55b8bc/LICENSE"
+  },
+  {
+    "repository": "spdx/license-list-data",
+    "ref": "v3.28.0",
+    "path": "text/CC-BY-SA-3.0.txt",
+    "output": "data/CC-BY-SA-3.0.txt",
+    "commit": "c4a7237ec8f4654e867546f9f409749300f1bf4c",
+    "url": "https://github.com/spdx/license-list-data/blob/c4a7237ec8f4654e867546f9f409749300f1bf4c/text/CC-BY-SA-3.0.txt"
+  }
+]
