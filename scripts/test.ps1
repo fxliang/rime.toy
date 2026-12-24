@@ -1,5 +1,8 @@
 $ErrorActionPreference = "Stop"
 # Keep Cargo's long options and its literal "--" out of PowerShell's binder.
+# In PowerShell-to-script calls, quote '--' (or pass it in a splatted array):
+# ./scripts/test.ps1 -Target i686-pc-windows-msvc --all-targets '--' --test-threads=1
+# An unquoted -- is consumed by PowerShell before this script receives $args.
 $Target = $null
 $NoRun = $false
 $CargoArgs = @()

@@ -41,6 +41,14 @@
 
 ## CI 与打包
 
+- PowerShell 7 调用测试脚本时，测试参数前的分隔符必须写成 `'--'`：
+  `./scripts/test.ps1 -Target i686-pc-windows-msvc --all-targets --quiet '--' --test-threads=1`。
+  未加引号的 `--` 会被 PowerShell 消耗，导致 Cargo 将 `--test-threads` 误读为自身选项。
+  `tests/test_script_args.ps1` 在 PowerShell 7 和 Windows PowerShell 5.1 验证了
+  引号分隔符、数组转发、ARM64 `-NoRun` 和调用环境恢复；CI 已加入该回归检查。
+- 使用上述修正命令在本地 PowerShell 7 完成 x86 全量测试：206 项库测试通过、
+  5 项忽略，3 项 librime 集成测试通过；远端 CI 尚待重新运行验证。
+
 - `.github/workflows/ci.yml` 使用 x86/x64/ARM64 矩阵，全部成功后，分支推送或手动构建更新 `latest` 滚动预发布，`v*` tag 发布对应版本；PR 只验证和上传 artifacts。发布包含三个架构、源码和校验文件。
 - `scripts/package.ps1` 已在本地完成 x86/x64 打包验证：EXE/DLL 架构正确，配置来自受跟踪示例，许可证与 master 一致，不包含用户数据、日志、PDB、构建中间文件或旧前端 YAML。
 - 工作流 YAML、PowerShell 和 Bash 片段语法检查通过；远端 GitHub Actions 首轮执行、ARM64 交叉编译及真实 ARM64 运行仍未验收。

@@ -98,6 +98,7 @@ jobs:
           cargo.exe fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { throw "Rust format check failed." }
           & ./tests/build_scripts.ps1
+          & ./tests/test_script_args.ps1
           & ./scripts/check-licenses.ps1
           & ./tests/license_inventory.ps1
 
@@ -106,7 +107,7 @@ jobs:
 
       - name: Run tests
         if: matrix.run-tests
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --all-targets --quiet -- --test-threads=1
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --all-targets --quiet '--' --test-threads=1
 
       - name: Compile ARM64 tests
         if: ${{ !matrix.run-tests }}
