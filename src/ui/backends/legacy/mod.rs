@@ -17,7 +17,7 @@ mod layout;
 mod placement;
 mod preedit;
 pub mod settings;
-mod theme;
+use crate::ui::theme;
 pub mod windows;
 
 pub use display_list::{

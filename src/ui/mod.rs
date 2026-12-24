@@ -4,6 +4,7 @@ pub mod backends;
 pub mod config;
 mod controller;
 mod session;
+pub(crate) mod theme;
 
 pub use crate::protocol::view::UiAction;
 pub use controller::UiController;

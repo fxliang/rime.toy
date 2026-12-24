@@ -6,6 +6,7 @@ pub struct UiController<B: UiBackend> {
     backend: B,
     model: UiModel,
     dirty: bool,
+    local_repaint: bool,
 }
 
 impl<B: UiBackend> UiController<B> {
@@ -14,6 +15,7 @@ impl<B: UiBackend> UiController<B> {
             backend,
             model: UiModel::default(),
             dirty: false,
+            local_repaint: false,
         }
     }
 
@@ -32,12 +34,14 @@ impl<B: UiBackend> UiController<B> {
     pub fn stage_model(&mut self, model: UiModel) {
         self.model = model;
         self.dirty = true;
+        self.local_repaint = false;
     }
 
     pub fn replace_model(&mut self, mut model: UiModel) -> Result<(), B::Error> {
         model.revision = self.model.revision.wrapping_add(1);
         self.model = model;
         self.dirty = true;
+        self.local_repaint = false;
         self.flush()
     }
 
@@ -59,12 +63,14 @@ impl<B: UiBackend> UiController<B> {
         self.model.status = status;
         self.model.revision = self.model.revision.wrapping_add(1);
         self.dirty = true;
+        self.local_repaint = false;
     }
 
     pub fn stage_input_position(&mut self, rect: Rect) {
         self.model.input_position = Some(rect);
         self.model.revision = self.model.revision.wrapping_add(1);
         self.dirty = true;
+        self.local_repaint = false;
     }
 
     pub fn needs_refresh(&self) -> bool {
@@ -73,11 +79,19 @@ impl<B: UiBackend> UiController<B> {
 
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
+        self.local_repaint = false;
+    }
+
+    /// Local hover/press decoration leaves the presented content identity valid.
+    pub(crate) fn accepts_pointer(&self) -> bool {
+        !self.dirty || self.local_repaint
     }
 
     /// Failed presentation retains the latest snapshot for an explicit retry.
     pub fn flush(&mut self) -> Result<(), B::Error> {
         if self.dirty {
+            // A failed presentation may have partially changed the surface.
+            self.local_repaint = false;
             self.backend.update(&self.model)?;
             self.dirty = false;
         }
@@ -86,12 +100,22 @@ impl<B: UiBackend> UiController<B> {
 
     pub fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
         // Old hit regions may refer to a different page or a hidden window.
-        if self.dirty {
+        if !self.accepts_pointer() {
+            if matches!(
+                event,
+                PointerEvent::LeftRelease { .. } | PointerEvent::Cancel
+            ) {
+                // An unpresented model cannot accept actions, but a release must
+                // still cancel the backend's old press.
+                self.backend.handle_pointer(PointerEvent::Cancel);
+                let _ = self.backend.take_repaint_request();
+            }
             return None;
         }
         let action = self.backend.handle_pointer(event);
         if self.backend.take_repaint_request() {
             self.dirty = true;
+            self.local_repaint = true;
         }
         action
     }

@@ -6,7 +6,7 @@ use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindow
 use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_NCDESTROY, WM_SETTINGCHANGE};
 use windows::core::w;
 
-pub(super) fn watch_settings(hwnd: HWND, thread: u32, message: u32) -> windows::core::Result<()> {
+pub(crate) fn watch_settings(hwnd: HWND, thread: u32, message: u32) -> windows::core::Result<()> {
     unsafe { SetWindowSubclass(hwnd, Some(settings_proc), message as usize, thread as usize).ok() }
 }
 

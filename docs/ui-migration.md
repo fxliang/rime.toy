@@ -2,6 +2,23 @@
 
 更新日期：2026-12-24。本文是新 session 的接续入口，完成每批迁移后同步维护。
 
+独立后端接续：新增 `win10`，参考相邻 weasel-rs 的 `themes/ten`，使用独立
+D2D/DirectWrite HWND 候选窗，配置与 legacy 隔离。支持横向候选换行、编码/AUX、
+点选/翻页/滚轮和系统明暗；不追求 legacy 样式对齐。详见本页最新批次和
+[配置指南](guide.md#windows-10-风格后端)。用户配置和运行 EXE 未覆盖。
+
+2026-12-25 启动排查：根目录运行 UI 的实测错误为
+`unsupported UI backend: win10 (available: legacy)`，属于运行产物未包含新后端。
+当前 x64 Release UI 构建通过，发布产物位于
+`target/x86_64-pc-windows-msvc/release/rime.toy.ui.exe`。
+独立临时目录使用 win10 示例参数验证了 UI 进程存活、真实 pipe 连接和 Shutdown
+正常退出；后端切换/失败保留测试通过（1 项）。根目录 EXE 和用户配置未覆盖；
+下一步更新运行产物并验收真实输入、候选显示与点击，本次启动验证不代表桌面验收通过。
+
+2026-12-25 win10 描边调整：对照 `themes/ten`，去除逐候选项的左侧分隔线，
+保留窗口外框、编码区下方及翻页区前的分隔线；高亮与 hover 填充不变。
+x64 UI Release 构建、格式和 diff 空白检查通过；候选外观仍需桌面验收。
+
 发布许可接续：新增 `THIRD-PARTY-NOTICES.md` 和 `licenses/`，分别保留 Cargo 依赖、
 librime 合入组件与共享数据的许可；打包前检查清单，并附实际工具链的标准库版权声明。
 75 个锁定 crate 与 23 份上游文档已收集，清单拒绝测试及 x86/x64 ZIP 内容核对通过；
@@ -33,7 +50,7 @@ CI 接续：已配置 Windows x86/x64/ARM64 矩阵，x86/x64 运行测试，ARM6
 | 特性 | 实现状态 | 验证边界 |
 | --- | --- | --- |
 | 后端目录和标识改为 legacy | `src/ui/backends/legacy/`，`LegacyBackend` | 编译/测试；不保留旧 Rust module API 别名 |
-| 独立 UI TOML | `backend` + `backends.<name>`；目前实现 legacy | 默认值、示例解析、未知字段、非法范围测试 |
+| 独立 UI TOML | `backend` + `backends.<name>`；实现 legacy / win10 | 默认值、示例解析、未知字段、非法范围测试；win10 桌面待验收 |
 | 字体角色与 label | 引擎 adapter 提供原始 label（select_labels → select_keys → 数字），UI 应用 `label_format`、独立字体和字重/字形/宽度修饰，序号和注释支持零字号隐藏 | UTF-16 序号、六种布局、adapter 回退和 DirectWrite format 测试 |
 | 文字抗锯齿 | `antialias_mode` 支持 `default`、`cleartype`、`grayscale`、`aliased` | Windows 离屏位图绘制和像素回读；透明边缘和彩色字体待桌面验收 |
 | 字体回退 | 逗号分隔、`family:first:last` 十六进制 Unicode 范围，末尾追加系统回退 | 原生 DWrite font fallback 和字体度量测试，不等于每种字体字形已桌面比对 |

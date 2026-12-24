@@ -173,6 +173,7 @@ def main():
     snapshots = [
         ROOT / "THIRD-PARTY-NOTICES.md",
         LICENSES / "rust.md", LICENSES / "rust.txt", LICENSES / "upstream.json",
+        LICENSES / "weasel-rs.txt",
     ]
     for source in json.loads((LICENSES / "sources.json").read_text()):
         snapshots.append(LICENSES / source["output"])

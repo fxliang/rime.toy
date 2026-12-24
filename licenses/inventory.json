@@ -586,10 +586,11 @@
     "shared/zhuyin.yaml": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be"
   },
   "files": {
-    "THIRD-PARTY-NOTICES.md": "c2d0e948b2c7650427e73b52690fa119dd295bc041a6c0cfcbdea054cde34900",
+    "THIRD-PARTY-NOTICES.md": "d2c55157ea1cedfa0eb279b08bc00c3450a8113f047bc28f7c191bf59c345181",
     "licenses/rust.md": "cdde213cb2125c4663de35c42fbd2f7c446b4338ce803744cf5d1ecb7bd46b88",
     "licenses/rust.txt": "b949f130cc27860b27c9da86cd24d293ee7b429205c42286a4ccde9e98d5f542",
     "licenses/upstream.json": "d9264a550565c23db0ec95010ecefc436311f3f6ddac1aced0e8c72fb452f29e",
+    "licenses/weasel-rs.txt": "9bf6d304ec950f26d864b3ccb184feea57247a796db35c707f4c7488cf84ed08",
     "licenses/native/librime.txt": "f67d27a6d2d586fcfed4b4c886a83747095396a39b6641e18e855086be2ec400",
     "licenses/native/leveldb.txt": "ccc19f1da0798ed666609b65a5b44dd8b3abe6fc08b9c0592eb76e82e174db19",
     "licenses/native/leveldb-authors.txt": "75cccce858c06397a2736b5018b304a6fe50fce7148c7ea7fd532dd255d264b9",

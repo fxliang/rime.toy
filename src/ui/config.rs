@@ -10,6 +10,11 @@ pub struct UiConfig {
     pub backends: BTreeMap<String, toml::Value>,
 }
 
+pub enum BackendConfig {
+    Legacy(LegacyConfig),
+    Win10(super::backends::win10::Settings),
+}
+
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
@@ -59,6 +64,35 @@ impl LegacyConfig {
 }
 
 impl UiConfig {
+    pub fn load_backend(path: &Path, reload: bool) -> io::Result<BackendConfig> {
+        let config: Self = if reload {
+            let text = fs::read_to_string(path).map_err(|e| with_path(path, e))?;
+            toml::from_str(&text).map_err(|e| with_path(path, invalid(e)))?
+        } else {
+            Self::load(path).map_err(|e| with_path(path, e))?
+        };
+        match config.backend.as_str() {
+            "legacy" => config.legacy_config(path).map(BackendConfig::Legacy),
+            "win10" => {
+                let settings: super::backends::win10::Settings = config
+                    .backends
+                    .get("win10")
+                    .cloned()
+                    .unwrap_or_else(|| toml::Value::Table(Default::default()))
+                    .try_into()
+                    .map_err(|e| with_path(path, invalid(e)))?;
+                settings.validate().map_err(|e| with_path(path, e))?;
+                Ok(BackendConfig::Win10(settings))
+            }
+            name => Err(with_path(
+                path,
+                invalid(format!(
+                    "unsupported UI backend: {name} (available: legacy, win10)"
+                )),
+            )),
+        }
+    }
+
     /// Unlike startup, a temporarily missing file must not reset live styles.
     pub fn reload_legacy_style(path: &Path) -> io::Result<CompositionStyle> {
         Self::reload_legacy_config(path).map(|config| config.default)
@@ -271,6 +305,43 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backend_selection_validates_only_the_active_backend_and_rejects_bad_reload() {
+        let file = crate::test_support::SignalFile::new("backend-config");
+        let path = file.path();
+        assert!(matches!(
+            UiConfig::load_backend(path, false).unwrap(),
+            BackendConfig::Legacy(_)
+        ));
+        assert!(UiConfig::load_backend(path, true).is_err());
+        std::fs::write(path, "backend='win10'\n[backends.legacy]\nunknown=true\n[backends.win10]\ntheme='dark'\nfont_point=16\n").unwrap();
+        let BackendConfig::Win10(settings) = UiConfig::load_backend(path, false).unwrap() else {
+            panic!("wrong backend")
+        };
+        assert_eq!(settings.theme, super::super::backends::win10::Theme::Dark);
+        assert_eq!(settings.font_point, 16.0);
+        for body in [
+            "font_point=0",
+            "font_point=nan",
+            "max_width=100",
+            "font_face=''",
+            "theme='unknown'",
+            "legacy_style={}",
+            "font_point='large'",
+        ] {
+            std::fs::write(path, format!("backend='win10'\n[backends.win10]\n{body}")).unwrap();
+            assert!(UiConfig::load_backend(path, true).is_err(), "{body}");
+        }
+        std::fs::write(path, "backend='unknown'").unwrap();
+        assert!(
+            UiConfig::load_backend(path, true)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("available: legacy, win10")
+        );
+    }
 
     #[test]
     fn app_styles_merge_after_schema_before_defaults_and_resolve_shared_resources() {

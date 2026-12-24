@@ -1,4 +1,5 @@
 //! Candidate UI process event loop. No engine or text injection.
+mod backend;
 use crate::startup::{self, measure};
 use crate::transport::named_pipe::PipeViewPort;
 use crate::ui::backends::legacy::{
@@ -15,6 +16,7 @@ const WM_MODEL: u32 = WM_APP + 2;
 const WM_THEME: u32 = WM_APP + 3;
 const WM_POINTER: u32 = WM_APP + 4;
 const WM_CAPTURE: u32 = WM_APP + 5;
+const WM_REPAINT: u32 = WM_APP + 6;
 thread_local! { static PRESS_TIMER: RefCell<usize> = const { RefCell::new(0) }; }
 struct CaptureClick {
     revision: u64,
@@ -23,7 +25,7 @@ struct CaptureClick {
     origin: (f32, f32),
     action: Option<UiAction>,
 }
-type Session = UiSession<PipeViewPort, LegacyBackend<WindowsCompositionHost>>;
+type Session = UiSession<PipeViewPort, backend::Backend>;
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     static BUTTON_DOWN: RefCell<bool> = const { RefCell::new(false) };
@@ -92,17 +94,10 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
         .parent()
         .ok_or("UI directory unavailable")?
         .join("rime.toy.ui.toml");
-    let config = measure("ui.config.load", || {
-        crate::ui::config::UiConfig::load_legacy_config(&config_path)
+    let view = measure("ui.graphics.initialize", || {
+        backend::Backend::load(&config_path)
     })?;
-    let mut view = measure("ui.graphics.initialize", || {
-        WindowsCompositionHost::new().map(LegacyBackend::new)
-    })?;
-    view.set_config(config)?;
-    view.host()
-        .watch_settings(unsafe { GetCurrentThreadId() }, WM_THEME)?;
-    view.set_dark_mode(crate::ui::backends::legacy::apps_use_dark_mode());
-    startup::event("UI BACKEND legacy (WeaselUI compatible)");
+    startup::event(format_args!("UI BACKEND {}", view.name()));
     startup::event("UI GRAPHICS READY");
     SESSION.with(|session| *session.borrow_mut() = Some(UiSession::new(link, view)));
     let module = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None)? };
@@ -136,6 +131,15 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(session) = session.borrow_mut().as_mut() {
                     session.ui_mut().mark_dirty();
                     let _ = session.flush_ui();
+                }
+            });
+        } else if message.hwnd.is_invalid() && message.message == WM_REPAINT {
+            SESSION.with(|session| {
+                if let Some(session) = session.borrow_mut().as_mut() {
+                    session.ui_mut().mark_dirty();
+                    if let Err(error) = session.flush_ui() {
+                        startup::event(format_args!("UI repaint failed: {error:?}"));
+                    }
                 }
             });
         } else if message.hwnd.is_invalid() && message.message == WM_MODEL {
@@ -181,13 +185,9 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                         && let Some(session) = session.as_mut()
                         && session.ui().model().revision == click.revision
                         && session.ui().backend().presentation_id() == click.presentation_id
-                        && session.ui().backend().host().window_origin() == click.origin
+                        && session.ui().backend().window_origin() == click.origin
                     {
-                        if let Err(error) = session
-                            .ui()
-                            .backend()
-                            .host()
-                            .capture_to_clipboard(click.rect)
+                        if let Err(error) = session.ui().backend().capture_to_clipboard(click.rect)
                         {
                             startup::event(format_args!("UI click capture failed: {error}"));
                         }
@@ -314,7 +314,7 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
                     revision: session.ui().model().revision,
                     presentation_id: session.ui().backend().presentation_id(),
                     rect,
-                    origin: session.ui().backend().host().window_origin(),
+                    origin: session.ui().backend().window_origin(),
                     action: session.ui_mut().backend_mut().handle_pointer(event),
                 };
                 CAPTURE_CLICK.with(|pending| *pending.borrow_mut() = Some(click));

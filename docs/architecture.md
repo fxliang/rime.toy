@@ -4,6 +4,9 @@
 
 UI 接口保持后端独立。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及其集成形式尚未确定；现有接口不代表已承诺实现这些后端。
 
+TSF、多客户端输入、服务化和未来双向异步扩展的实施计划见
+[TSF 与服务化 IPC 实施计划](ipc-service-plan.md)。该计划尚未改变本文描述的当前实现。
+
 ## 模块关系图
 
 ```mermaid
@@ -19,7 +22,7 @@ flowchart TD
     subgraph Child["候选 UI rime.toy.ui.exe"]
         Base["UiSession + UiController<br/>本地 model 镜像、刷新、意图回传"]
         View["UiBackend<br/>绑定 UiModel"]
-        DC["当前 view：Legacy（WeaselUI 兼容）<br/>DirectComposition 渲染"]
+        DC["可选 view：Legacy / Windows 10<br/>各自布局和绘制"]
         Mouse["UI 鼠标 hook"]
     end
 
@@ -104,10 +107,13 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs` | 有界 JSON framing、pipe worker、消息唤醒和邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、鼠标 hook、连接宿主 | 引擎、commit 注入 |
+| `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、legacy 截图适配 | 引擎、IPC 样式 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局和样式 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
 | `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局、显示列表、Windows 图形 host | Rime API、文本注入 |
+| `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、简单配置与交互、D2D HWND 绘制 | legacy 样式/布局/显示列表、Rime API |
+| `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
 | `src/ui/config.rs`、`src/ui/backends/legacy/settings.rs` | 独立 UI TOML、后端选择、legacy 配置解析与范围校验 | host 配置、Rime API、IPC 样式传输 |
 | `src/ui/backends/legacy/windows/fonts.rs` | 进程私有 DirectWrite font collection、资源替换和格式缓存失效 | 字体安装、系统注册、引擎或 IPC 样式字段 |
@@ -130,7 +136,10 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 
 `UiModel` 包含 context、status、schema_icons、application、input_position、panel_position 和 revision。宿主合并引擎状态、通用应用身份和平台位置，每次改变递增 revision；UI 基座接收后保留该序号，不重新编号。`panel_position` 为通用面板对齐偏好，不携带 backend 样式；UI 用实际尺寸和鼠标锚点所在屏幕工作区解析固定位置。固定位置停用 sticky 上翻；全屏继续居中，纯图标跟随设置可覆盖固定对齐。当前 IPC 版本为 6；context.commit_preview 是引擎提供的通用提交预览文本，legacy 的 preedit.rs 在本地副本上处理 composition/preview/preview_all，样式及拼接结果不写回引擎或 host model。
 
-同一连接内基座只接受比已接收版本更新的快照。基座只在快照成功呈现后接受交互；发出的 `UiIntent` 附带当前 model 的 revision。宿主发现 revision 不匹配时直接丢弃，避免旧页面操作到新候选。
+同一连接内基座只接受比已接收版本更新的快照。基座只在快照成功呈现后接受交互；
+同一已呈现内容的 hover/press 装饰等待重绘时，仍允许释放/取消；新 model、
+样式/主题或绘制失败造成的 dirty 状态拒绝动作，释放/取消仅清理旧按压。
+发出的 `UiIntent` 附带当前 model 的 revision。宿主发现 revision 不匹配时直接丢弃，避免旧页面操作到新候选。
 
 宿主通过 `EVENT_SYSTEM_FOREGROUND` / `EVENT_OBJECT_FOCUS` 唤醒消息循环；回调不借用 runtime，只筛选相关窗口、递增原子焦点事件代数并投递消息。前景事件及活动窗口自身/子窗口焦点事件推进代数，后台窗口焦点事件忽略。消息分派前及键盘 hook 输入前，以前景 HWND、焦点 HWND、前景线程/进程 ID 和事件代数核对输入目标。发现变化即调用 `AppHost::input_target_changed()`，清空 context、组字标志、提示截止时间和旧位置，并递增 revision 作废排队点击；同时 invalidate caret 的缓存、请求序号和待返回结果。调用 `ClearComposition` 取消引擎组字，丢弃旧目标返回的 commit/通知，保留方案与模式。清理失败时 UI 仍发布空状态，候选操作被拒绝，新按键先重试清理；维护期间不调用引擎，由重建 session 清理。
 
@@ -252,13 +261,19 @@ sequenceDiagram
 
 ## 8. 当前限制与验证
 
-- 当前 Windows 装配固定选择 `LocalRimePort` 和 named pipe；候选进程自行读取 `rime.toy.ui.toml` 选择 UI 后端，目前仅实现 legacy（DirectComposition 渲染）。配置段按后端隔离，不加入 `UiModel`。迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
+- 当前 Windows 装配固定选择 `LocalRimePort` 和 named pipe；候选进程自行读取
+  `rime.toy.ui.toml`，可选 `legacy`（DirectComposition）或 `win10`
+  （D2D HWND render target）。`Backend` 枚举在候选进程分派 `UiBackend`，
+  配置重载时先解析活动后端并准备资源，成功后替换。配置段按后端隔离，
+  不加入 `UiModel`，本批不改 IPC 版本。迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
 - 绘制已离开主程序；同步 `RimePort` 仍可能阻塞键盘 hook。UI 鼠标 hook 与自己的绘制仍共用 UI 线程。
 - worker 使用短周期检查；尚未改用 overlapped I/O。卡住但未退出的 UI 不会自动被 watchdog 重启，可从托盘手动重启。
 - IPC 没有动作确认、自动重发或版本协商；断线时未执行的意图可能丢失。过期操作直接丢弃，UI 暂时卡住时点击可能无效果。
 - 请求执行后响应丢失的结果不确定性，仍需请求编号与去重协议处理。
 - 同 crate 内已有接口隔离，但还没有分拆为独立发布的协议/基座/后端 crates。
 - 已有 model revision 防过期 action；目标窗口/输入会话 token 尚未实现，无法证明窗口切换后延迟 commit 一定投向原窗口。不能把 revision 测试当作焦点隔离验收。
-- 禁用默认 feature 可不链接 librime，仍只面向 Windows；DirectComposition 尚未成为独立可选后端依赖。
+- 禁用默认 feature 可不链接 librime，仍只面向 Windows；两个 UI 后端均随 UI 编译，
+  DirectComposition 尚未成为独立可选编译依赖。win10 只支持精简字体/宽度/明暗配置，
+  不继承 legacy 样式，编码无选区/光标，超长单项和超高面板裁切；桌面视觉待验收。
 
 测试覆盖宿主/view 双向交互、最新快照合并、绘制失败后重试、UI 断开仍返回输入结果、引擎断开不改 model、旧版本意图丢弃、真实 pipe 大帧分块与跨进程往返；单实例跨进程竞争/释放、owner 进程被杀后的 mutex 释放、重启冷却/上限/手动重启/稳定恢复策略、UI 启动与替换、Shutdown 超时强杀及 Job Object 清理。`tests/notifications.rs` 在独立进程和临时目录中用真实 librime 验证选项切换、部署及 AUX 快照。另有宿主配置拒绝/规则恢复、监听替换、焦点代数提交拒绝、caret 缓存失效和气泡数据测试。测试不安装桌面 hooks；真实 WinEvent 交付、托盘/候选交互及跨窗口输入仍需按 `desktop-acceptance.md` 验收，不能将策略测试当作完整 target/session 隔离通过。

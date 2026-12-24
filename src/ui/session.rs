@@ -172,7 +172,7 @@ impl<T: ViewHostPort, B: UiBackend> UiSession<T, B> {
     /// Returns whether an engine intent was sent. A local interaction may
     /// instead mark the view dirty; event loops should then call `flush_ui`.
     pub fn handle_pointer(&mut self, event: PointerEvent) -> Result<bool, UiLinkError> {
-        let ready = self.received_model && !self.ui.needs_refresh();
+        let ready = self.received_model && self.ui.accepts_pointer();
         if !ready
             && !matches!(
                 event,
