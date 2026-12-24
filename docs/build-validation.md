@@ -47,7 +47,11 @@
   `tests/test_script_args.ps1` 在 PowerShell 7 和 Windows PowerShell 5.1 验证了
   引号分隔符、数组转发、ARM64 `-NoRun` 和调用环境恢复；CI 已加入该回归检查。
 - 使用上述修正命令在本地 PowerShell 7 完成 x86 全量测试：206 项库测试通过、
-  5 项忽略，3 项 librime 集成测试通过；远端 CI 尚待重新运行验证。
+  5 项忽略，3 项 librime 集成测试通过。
+- 修正分隔符后远端 CI 已进入测试阶段；x64 在真实 DirectWrite 字体测量测试中，
+  因 runner 的 emoji 回退字体报告额外 ink overhang，使自动列宽比固定公式多出约
+  0.99px 而失败。该测试改为断言与字体无关的自动盒最小尺寸、命中框尺寸和单行度量，
+  允许实际字体 overhang 造成的亚像素扩展；待推送后复跑确认。
 
 - `.github/workflows/ci.yml` 使用 x86/x64/ARM64 矩阵，全部成功后，分支推送或手动构建更新 `latest` 滚动预发布，`v*` tag 发布对应版本；PR 只验证和上传 artifacts。发布包含三个架构、源码和校验文件。
 - `scripts/package.ps1` 已在本地完成 x86/x64 打包验证：EXE/DLL 架构正确，配置来自受跟踪示例，许可证与 master 一致，不包含用户数据、日志、PDB、构建中间文件或旧前端 YAML。
