@@ -18,6 +18,9 @@
 `scripts/test-ui-protocol.ps1` 已通过：x64、x86 传输测试各 17 项通过
 （各含 2 项预期忽略的 fixture），x64↔x86 测试进程互通通过；legacy 和 win10
 各自的隐藏 UI 进程快照、配置重载、优雅关闭 smoke test 均通过。
+本批新增托盘 `UI backend` 子菜单，持久化 `rime.toy.ui.toml` 的 `backend` 字段并
+通过 UI 配置重载切换，断线时回退到现有 UI 重启流程；配置保存、未知 backend
+拒绝和菜单选中状态回归通过。
 根目录运行 EXE、用户 TOML、词库未覆盖；真实输入、两个 backend 的显示/点击/重载与 UI 重启仍待桌面验收。
 
 独立后端接续：新增 `win10`，参考相邻 weasel-rs 的 `themes/ten`，使用独立

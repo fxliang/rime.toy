@@ -14,6 +14,7 @@ pub(super) enum Command {
     Debug,
     Sync,
     Deploy,
+    Backend(&'static str),
     RestartUi,
     RestartHost,
     Quit,
@@ -33,6 +34,7 @@ pub(super) struct Snapshot {
     pub debug: bool,
     pub language: String,
     pub position: PositionMode,
+    pub backend: String,
     pub schema: String,
     pub schemas: Vec<(String, String)>,
     pub options: Vec<OptionSwitch>,
@@ -131,6 +133,25 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
         Item::Submenu(t(["Input scheme", "输入方案", "輸入方案"]), schemas),
         Item::Submenu(t(["Options", "方案选项", "方案選項"]), options),
         Item::Submenu(t(["Position", "候选窗位置", "候選窗位置"]), positions),
+        Item::Submenu(
+            t(["UI backend", "UI 后端", "UI 後端"]),
+            ["legacy", "win10"]
+                .into_iter()
+                .map(|backend| {
+                    let label = match backend {
+                        "legacy" => ["Legacy", "Legacy（兼容）", "Legacy（相容）"],
+                        "win10" => ["Windows 10", "Windows 10", "Windows 10"],
+                        _ => unreachable!(),
+                    };
+                    action(
+                        t(label),
+                        Backend(backend),
+                        snapshot.backend == backend,
+                        true,
+                    )
+                })
+                .collect(),
+        ),
         Item::Separator,
         action(
             t(["Open log directory", "打开日志目录", "開啟日誌目錄"]),
@@ -224,6 +245,7 @@ mod tests {
             debug: false,
             language: "en".into(),
             position: PositionMode::Auto,
+            backend: "legacy".into(),
             schema: "test".into(),
             schemas: vec![("test".into(), "Test & scheme".into())],
             options: vec![
@@ -276,6 +298,8 @@ mod tests {
             Command::Directory(Directory::User),
             Command::Directory(Directory::Executable),
             Command::Language("en"),
+            Command::Backend("legacy"),
+            Command::Backend("win10"),
         ] {
             assert!(
                 actions.iter().any(|(item, _, _)| **item == command),
@@ -289,6 +313,11 @@ mod tests {
         assert!(actions.iter().any(
             |(item, checked, _)| matches!(item, Command::Schema(id) if id == "test") && *checked
         ));
+        assert!(
+            actions
+                .iter()
+                .any(|(item, checked, _)| **item == Command::Backend("legacy") && *checked)
+        );
         snapshot.busy = true;
         let menu = items(&snapshot);
         for (command, _, enabled) in flatten(&menu) {

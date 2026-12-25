@@ -291,8 +291,68 @@ impl AppConfig {
     }
 }
 
-fn invalid_data(error: impl std::error::Error + Send + Sync + 'static) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error)
+const UI_BACKENDS: [&str; 2] = ["legacy", "win10"];
+
+pub(super) fn load_ui_backend(path: &Path) -> io::Result<String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok("legacy".into()),
+        Err(error) => return Err(error),
+    };
+    let document: toml::Table = toml::from_str(&text).map_err(invalid_data)?;
+    let backend = document
+        .get("backend")
+        .and_then(toml::Value::as_str)
+        .ok_or_else(|| invalid_data("UI backend must be a string"))?;
+    if !UI_BACKENDS.contains(&backend) {
+        return Err(invalid_data(format!(
+            "unsupported UI backend: {backend} (available: legacy, win10)"
+        )));
+    }
+    Ok(backend.into())
+}
+
+pub(super) fn save_ui_backend(path: &Path, backend: &str) -> io::Result<()> {
+    if !UI_BACKENDS.contains(&backend) {
+        return Err(invalid_data(format!(
+            "unsupported UI backend: {backend} (available: legacy, win10)"
+        )));
+    }
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    let mut document: toml::Table = toml::from_str(&text).map_err(invalid_data)?;
+    document.insert("backend".into(), backend.into());
+    let text = toml::to_string_pretty(&document).map_err(invalid_data)?;
+    let temp = path.with_extension(format!("{}.menu.tmp", std::process::id()));
+    {
+        use std::io::Write;
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    match replace_file(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // Some editors keep the file open without FILE_SHARE_DELETE.
+            // They still allow shared writes, so preserve the menu action by
+            // falling back to an in-place replacement when atomic rename is
+            // rejected by the editor's handle.
+            let result = fs::write(path, text);
+            let _ = fs::remove_file(&temp);
+            result
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            Err(error)
+        }
+    }
+}
+
+fn invalid_data(error: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
 
 #[cfg(not(windows))]
@@ -333,6 +393,35 @@ fn replace_file(temp: &Path, destination: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_backend_preference_preserves_settings_and_rejects_unknown_backend() {
+        let dir = std::env::temp_dir().join(format!(
+            "rime-ui-backend-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("rime.toy.ui.toml");
+        assert_eq!(load_ui_backend(&path).unwrap(), "legacy");
+        fs::write(
+            &path,
+            "backend = 'legacy'\n[backends.win10]\ntheme = 'dark'\n",
+        )
+        .unwrap();
+        save_ui_backend(&path, "win10").unwrap();
+        assert_eq!(load_ui_backend(&path).unwrap(), "win10");
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("theme = \"dark\""));
+        assert!(save_ui_backend(&path, "unknown").is_err());
+        fs::write(&path, "backend = 'unknown'\n").unwrap();
+        assert!(load_ui_backend(&path).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     #[cfg(feature = "librime")]

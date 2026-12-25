@@ -444,6 +444,7 @@ mod tests {
             debug: true,
             language: "zh-Hant".into(),
             position: super::super::config::PositionMode::Center,
+            backend: "legacy".into(),
             schema: "test".into(),
             schemas: vec![("test".into(), "Test & scheme".into())],
             options: Vec::new(),

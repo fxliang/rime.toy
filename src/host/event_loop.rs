@@ -194,7 +194,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             let snapshot = RUNTIME.with(|runtime| {
                 let mut runtime = runtime.borrow_mut();
                 let runtime = runtime.as_mut()?;
-                Some((runtime.tray.hwnd(), runtime.menu_snapshot()))
+                Some((runtime.tray.hwnd(), runtime.menu_snapshot(&ui_config_path)))
             });
             if let Some((hwnd, snapshot)) = snapshot {
                 let result = tray::show_menu(hwnd, &snapshot);
@@ -206,9 +206,13 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                         runtime.refresh_posted = false;
                         match result {
                             Ok(Some(command)) => {
-                                if let Err(error) =
-                                    runtime.execute_menu(command, &config_path, &mut watcher)
-                                {
+                                startup::event(format_args!("TRAY COMMAND {command:?}"));
+                                if let Err(error) = runtime.execute_menu(
+                                    command,
+                                    &config_path,
+                                    &ui_config_path,
+                                    &mut watcher,
+                                ) {
                                     startup::event(format_args!("TRAY COMMAND ERROR {error}"));
                                 }
                             }
@@ -227,6 +231,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(error) = runtime.execute_menu(
                         super::tray_menu::Command::ToggleAscii,
                         &config_path,
+                        &ui_config_path,
                         &mut watcher,
                     ) {
                         startup::event(format_args!("TRAY ASCII ERROR {error}"));
