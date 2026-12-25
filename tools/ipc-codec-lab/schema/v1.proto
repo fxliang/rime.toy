@@ -1,0 +1,24 @@
+syntax = "proto3";
+package lab.v1;
+message Candidate {
+  string label = 1;
+  string text = 2;
+  string comment = 3;
+}
+message Frame {
+  uint32 version = 1;
+  uint32 kind = 2;
+  uint64 session = 3;
+  uint64 seq = 4;
+  uint64 cancel = 5;
+  uint64 applied = 6;
+  uint64 revision = 7;
+  uint64 stream = 8;
+  uint32 key = 9;
+  uint32 modifiers = 10;
+  bool handled = 11;
+  string text = 12;
+  string commit = 13;
+  repeated Candidate candidates = 14;
+  uint32 cursor = 15;
+}

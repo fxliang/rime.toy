@@ -1,6 +1,24 @@
 # WeaselUI → Legacy UI 迁移进度
 
-更新日期：2026-12-24。本文是新 session 的接续入口，完成每批迁移后同步维护。
+更新日期：2026-12-25。本文是新 session 的接续入口，完成每批迁移后同步维护。
+
+2026-12-25 IPC 基建接续：host↔UI 默认连接迁移为 [Protobuf v1](ipc-ui-v1.md)，
+采用独立生产 `proto/ui.proto` 和生成器；版本/角色/能力握手、OS PID 与 owner DACL、
+每次连接 epoch 校验、自动最新快照、配置重载/展示反馈及现有候选动作均已接入。
+同一 worker 挂起独立 overlapped read/write，以完成/邮箱事件唤醒，取消时先回收完成再释放 buffer。
+领域 Text 保持 UTF-8 偏移，wire 范围显式映射为 UTF-16 code units；文本仍 UTF-8，
+未启用 UTF-16 表示或新增样式字段。与旧 JSON v6 不互通，host/UI 必须成套更新。
+当前 UI 仍在断线后退出，由既有 host 策略重启新进程，不宣称 controller 内透明重连。
+动作无执行 ACK、不自动重放；候选/位置 revision 拆分、TSF/context 会话仍待后续。
+完整 x64、x86 host 回归各 220 项单元测试通过（5 项子进程 fixture 忽略），
+各 3 项真实 librime 集成测试通过；覆盖大帧、双进程、重连、版本拒绝、旧 epoch、
+错误 OS PID、慢消费者与退出取消。x64/x86 host/UI Release 构建成功，
+产物位于 `target/<target>/release/`；ARM64 UI-only `cargo check` 通过，未运行 ARM64 程序。
+依赖许可清单已更新，`scripts/check-licenses.ps1` 校验通过。
+`scripts/test-ui-protocol.ps1` 已通过：x64、x86 传输测试各 17 项通过
+（各含 2 项预期忽略的 fixture），x64↔x86 测试进程互通通过；legacy 和 win10
+各自的隐藏 UI 进程快照、配置重载、优雅关闭 smoke test 均通过。
+根目录运行 EXE、用户 TOML、词库未覆盖；真实输入、两个 backend 的显示/点击/重载与 UI 重启仍待桌面验收。
 
 独立后端接续：新增 `win10`，参考相邻 weasel-rs 的 `themes/ten`，使用独立
 D2D/DirectWrite HWND 候选窗，配置与 legacy 隔离。支持横向候选换行、编码/AUX、
@@ -188,7 +206,8 @@ max_width = 800
 - [ ] 可复用的底层绘制资源模块；目前仍在 legacy/windows.rs 内，按实际复用需求决定是否提取。
 - [ ] 协议候选内容 revision 与位置 revision 分离，避免位置变化拒绝有效点击。
 - [ ] 完整输入目标/session token；已增加 WinEvent 事件代数、调用前保存目标及返回后复核，已上报事件的同 HWND 变化/快速返回会失效；未上报或未交付的焦点变化、比较/注入间竞态仍未隔离。
-- [ ] IPC version handshake、动作确认、overlapped I/O、独立 crate 发布。
+- [x] UI v1 的版本/能力握手、连接 epoch 与 overlapped I/O；源码、测试和桌面边界见本页本批接续。
+- [ ] IPC 动作执行确认/去重与独立 crate 发布；当前不提供自动重放。
 
 ## 4. 源码对照和接续入口
 

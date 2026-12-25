@@ -93,6 +93,11 @@ jobs:
           key: windows-${{ matrix.target }}
           cache-on-failure: false
 
+      - name: Verify generated UI protocol
+        run: |
+          ./scripts/generate-ui-protocol.ps1
+          git diff --exit-code -- src/transport/generated/rime.toy.ui.v1.rs
+
       - name: Check formatting and build scripts
         run: |
           cargo.exe fmt --all -- --check
@@ -123,6 +128,34 @@ jobs:
             target/packages/rime.toy-${{ env.PACKAGE_VERSION }}-windows-${{ matrix.arch }}.zip
             target/packages/rime.toy-${{ env.PACKAGE_VERSION }}-windows-${{ matrix.arch }}.zip.sha256
           if-no-files-found: error
+
+  ui-protocol:
+    name: UI protocol integration
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: i686-pc-windows-msvc,x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-ui-protocol
+          cache-on-failure: false
+
+      - name: Run UI protocol integration checks
+        run: ./scripts/test-ui-protocol.ps1
 
   release:
     name: Publish release

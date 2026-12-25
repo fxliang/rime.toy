@@ -1,86 +1,35 @@
-//! Bounded JSON framing over local named pipes. All I/O runs on a worker.
+//! Negotiated Protobuf UI protocol over local overlapped named pipes.
 //! Host/view methods only access mailboxes, never wait for the peer.
 
+use super::overlapped::{Event, Operation, raw, win_io};
+#[cfg(test)]
+use super::ui_protocol::wire;
+use super::ui_protocol::{self as protocol, Body, Decoder, Payload};
 use crate::protocol::model::UiModel;
 use crate::protocol::view::{HostUiPort, UiIntent, UiLinkError, UiPresentation, ViewHostPort};
-use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::os::windows::io::FromRawHandle;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::Security::{
+    Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+    PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Threading::WaitForMultipleObjects;
 use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
 use windows::core::PCWSTR;
 
-const VERSION: u32 = 6;
-const MAX_FRAME: usize = 2 * 1024 * 1024;
 const MAX_INTENTS: usize = 64;
-
-#[derive(Debug, Serialize, Deserialize)]
-enum Payload {
-    Presentation(UiPresentation),
-    ReloadConfig,
-    Model(Box<UiModel>),
-    Intent(UiIntent),
-    Shutdown,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct Envelope {
-    version: u32,
-    payload: Payload,
-}
-
-fn encode(payload: Payload) -> io::Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(&Envelope {
-        version: VERSION,
-        payload,
-    })?;
-    if bytes.len() > MAX_FRAME {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "IPC frame too large",
-        ));
-    }
-    let mut framed = (bytes.len() as u32).to_le_bytes().to_vec();
-    framed.extend(bytes);
-    Ok(framed)
-}
-
-#[derive(Default)]
-struct Decoder(Vec<u8>);
-impl Decoder {
-    fn next(&mut self) -> io::Result<Option<Payload>> {
-        if self.0.len() < 4 {
-            return Ok(None);
-        }
-        let size = u32::from_le_bytes(self.0[..4].try_into().unwrap()) as usize;
-        if size == 0 || size > MAX_FRAME {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid IPC length",
-            ));
-        }
-        if self.0.len() < size + 4 {
-            return Ok(None);
-        }
-        let envelope: Envelope = serde_json::from_slice(&self.0[4..size + 4])?;
-        self.0.drain(..size + 4);
-        if envelope.version != VERSION {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "IPC version mismatch",
-            ));
-        }
-        Ok(Some(envelope.payload))
-    }
-}
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Mailbox {
@@ -91,6 +40,7 @@ struct Mailbox {
 }
 
 struct Shared {
+    activity: Event,
     mailbox: Mutex<Mailbox>,
     stop: AtomicBool,
     disconnected: AtomicBool,
@@ -116,9 +66,7 @@ struct Worker {
 
 impl Worker {
     fn notify(&self) {
-        if let Some(join) = &self.join {
-            join.thread().unpark();
-        }
+        self.shared.activity.signal();
     }
 }
 
@@ -142,8 +90,9 @@ fn link_error(message: impl ToString) -> UiLinkError {
     }
 }
 
-fn shared(thread: u32, message: u32, peer: u32) -> Arc<Shared> {
-    Arc::new(Shared {
+fn shared(thread: u32, message: u32, peer: u32) -> io::Result<Arc<Shared>> {
+    Ok(Arc::new(Shared {
+        activity: Event::new(false)?,
         mailbox: Mutex::new(Mailbox::default()),
         stop: AtomicBool::new(false),
         disconnected: AtomicBool::new(false),
@@ -151,34 +100,54 @@ fn shared(thread: u32, message: u32, peer: u32) -> Arc<Shared> {
         expected_peer: AtomicU32::new(peer),
         wake_thread: thread,
         wake_message: message,
-    })
+    }))
 }
 
 impl PipeHostPort {
     pub fn create(name: &str, thread: u32, message: u32) -> io::Result<Self> {
         let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        let sddl: Vec<u16> = "D:P(A;;GA;;;OW)".encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+        }
+        .map_err(win_io)?;
+        let attrs = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor.0,
+            bInheritHandle: false.into(),
+        };
         let handle = unsafe {
             CreateNamedPipeW(
                 PCWSTR(name.as_ptr()),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 65536,
                 65536,
                 0,
-                None,
+                Some(&attrs),
             )
         };
+        let create_error = io::Error::last_os_error();
+        let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
         if handle == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
+            return Err(create_error);
         }
         let pipe = unsafe { File::from_raw_handle(handle.0) };
-        let shared = shared(thread, message, 0);
+        let shared = shared(thread, message, 0)?;
         let state = shared.clone();
         let join = thread::Builder::new()
             .name("ui-pipe-host".into())
             .spawn(move || {
-                server(pipe, &state);
+                if let Err(error) = server(pipe, &state) {
+                    eprintln!("host IPC: {error}");
+                }
                 state.disconnected.store(true, Ordering::Release);
                 state.wake();
             })?;
@@ -190,6 +159,7 @@ impl PipeHostPort {
 
     pub fn expect_process(&self, pid: u32) {
         self.0.shared.expected_peer.store(pid, Ordering::Release);
+        self.0.notify();
     }
 
     pub fn shutdown(&self) {
@@ -248,7 +218,7 @@ impl HostUiPort for PipeHostPort {
 
 impl PipeViewPort {
     pub fn connect(name: String, parent: u32, thread: u32, message: u32) -> io::Result<Self> {
-        let shared = shared(thread, message, parent);
+        let shared = shared(thread, message, parent)?;
         let state = shared.clone();
         let join = thread::Builder::new()
             .name("ui-pipe-view".into())
@@ -323,23 +293,47 @@ impl ViewHostPort for PipeViewPort {
     }
 }
 
-fn raw(pipe: &File) -> HANDLE {
-    HANDLE(pipe.as_raw_handle())
+fn wait(handles: &[HANDLE], deadline: Option<Instant>) -> io::Result<()> {
+    let milliseconds = deadline.map_or(u32::MAX, |d| {
+        d.saturating_duration_since(Instant::now())
+            .as_millis()
+            .saturating_add(1)
+            .min(u32::MAX as u128 - 1) as u32
+    });
+    if unsafe { WaitForMultipleObjects(handles, false, milliseconds) } == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
-fn server(pipe: File, shared: &Shared) {
+fn accept_connection(pipe: &File, shared: &Shared) -> io::Result<()> {
+    let mut connection = Operation::new(pipe)?;
+    connection.connect()?;
+    while connection.active() && !shared.stop.load(Ordering::Acquire) {
+        if connection.poll()?.is_some() {
+            break;
+        }
+        wait(&[shared.activity.handle(), connection.event()], None)?;
+    }
+    Ok(())
+}
+
+fn server(pipe: File, shared: &Shared) -> io::Result<()> {
     let mut connection_wait = Some(crate::startup::span("ipc.host.wait_for_ui"));
     while !shared.stop.load(Ordering::Acquire) {
-        if shared.expected_peer.load(Ordering::Acquire) == 0 {
-            thread::park_timeout(Duration::from_millis(8));
-            continue;
+        if let Err(error) = accept_connection(&pipe, shared) {
+            // A client may close before ConnectNamedPipe is submitted or
+            // completed. Reset this instance and keep accepting the next peer.
+            if matches!(error.raw_os_error(), Some(109 | 232 | 233)) {
+                let _ = unsafe { DisconnectNamedPipe(raw(&pipe)) };
+                continue;
+            }
+            return Err(error);
         }
-        let result = unsafe { ConnectNamedPipe(raw(&pipe), None) };
-        let connected = result.is_ok()
-            || result
-                .as_ref()
-                .is_err_and(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult());
-        if connected {
+        if shared.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        {
             let mut pid = 0;
             let expected = shared.expected_peer.load(Ordering::Acquire);
             let authenticated = expected != 0
@@ -358,13 +352,12 @@ fn server(pipe: File, shared: &Shared) {
                 mailbox.intents.clear();
                 mailbox.presentation = None;
             }
-        } else if result.as_ref().is_err_and(|e| {
-            e.code() != ERROR_PIPE_LISTENING.to_hresult() && e.code() != ERROR_NO_DATA.to_hresult()
-        }) {
-            break;
         }
-        thread::park_timeout(Duration::from_millis(8));
+        if shared.shutdown.load(Ordering::Acquire) {
+            return Ok(());
+        }
     }
+    Ok(())
 }
 
 fn client(name: &str, shared: &Shared) -> io::Result<()> {
@@ -382,7 +375,7 @@ fn client(name: &str, shared: &Shared) -> io::Result<()> {
                 FILE_SHARE_MODE(0),
                 None,
                 OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
                 None,
             )
         };
@@ -395,7 +388,10 @@ fn client(name: &str, shared: &Shared) -> io::Result<()> {
                 "UI host unavailable",
             ));
         }
-        thread::park_timeout(Duration::from_millis(8));
+        wait(
+            &[shared.activity.handle()],
+            Some((Instant::now() + Duration::from_millis(8)).min(deadline)),
+        )?;
     };
     let mut pid = 0;
     unsafe {
@@ -407,24 +403,69 @@ fn client(name: &str, shared: &Shared) -> io::Result<()> {
             "wrong UI host process",
         ));
     }
-    unsafe {
-        SetNamedPipeHandleState(raw(&pipe), Some(&PIPE_NOWAIT), None, None)?;
-    }
     drop(connection_wait);
     crate::startup::event(format_args!("IPC UI CONNECTED host_pid={pid}"));
     exchange(&pipe, shared, false)
 }
 
 fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
+    static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+    let mut epoch = if host {
+        NEXT_EPOCH
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .map_err(|_| protocol::invalid("connection epochs exhausted"))?
+    } else {
+        0
+    };
     let mut decoder = Decoder::default();
-    let mut pending = Vec::new();
+    let mut reader = Operation::new(pipe)?;
+    let mut writer = Operation::new(pipe)?;
+    let mut outgoing = if host { None } else { Some(protocol::hello()) };
     let mut offset = 0;
     let mut last_revision = None;
+    let mut received_revision = None;
     let mut first_model_received = false;
+    let mut ready = false;
+    let handshake_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+    let mut write_deadline = None;
+    let mut read_deadline = None;
     let mut closing = false;
     let mut close_deadline = None;
     while !shared.stop.load(Ordering::Acquire) {
-        if offset == pending.len() {
+        let now = Instant::now();
+        if !ready && !closing && now >= handshake_deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "UI handshake timed out",
+            ));
+        }
+        if write_deadline.is_some_and(|d| now >= d) || read_deadline.is_some_and(|d| now >= d) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "UI frame I/O timed out",
+            ));
+        }
+        if close_deadline.is_some_and(|d| now >= d) {
+            return Ok(());
+        }
+        if let Some(written) = writer.poll()? {
+            if written == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "UI pipe write returned zero",
+                ));
+            }
+            offset += written;
+            if offset == writer.len() {
+                writer.buffer_mut().clear();
+                offset = 0;
+                write_deadline = None;
+                if closing {
+                    close_deadline = Some(Instant::now() + Duration::from_millis(500));
+                }
+            }
+        }
+        if !writer.active() && writer.len() == 0 && outgoing.is_none() && ready {
             let payload = if closing {
                 None
             } else if host && shared.shutdown.load(Ordering::Acquire) {
@@ -454,45 +495,59 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
                         .or_else(|| mailbox.intents.pop_front().map(Payload::Intent))
                 }
             };
-            pending = match payload {
-                Some(p) => encode(p)?,
-                None => Vec::new(),
-            };
-            offset = 0;
+            outgoing = payload.map(|p| protocol::frame(p, epoch)).transpose()?;
         }
-        if offset < pending.len() {
-            let mut written = 0;
-            unsafe {
-                WriteFile(
-                    raw(pipe),
-                    Some(&pending[offset..pending.len().min(offset + 8192)]),
-                    Some(&mut written),
-                    None,
-                )?;
+        if !writer.active() {
+            if let Some(frame) = outgoing.take() {
+                protocol::encode(&frame, writer.buffer_mut())?;
+                offset = 0;
             }
-            offset += written as usize;
-            if closing && offset == pending.len() {
-                // DisconnectNamedPipe discards unread bytes. Give the peer
-                // time to read Shutdown and close its end before disconnecting.
-                close_deadline
-                    .get_or_insert_with(|| std::time::Instant::now() + Duration::from_millis(500));
+            if writer.len() != 0 {
+                write_deadline.get_or_insert(Instant::now() + WRITE_TIMEOUT);
+                writer.write(offset)?;
             }
         }
-        if close_deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
-            return Ok(());
-        }
-        let mut bytes = [0u8; 8192];
-        let mut count = 0;
-        let result = unsafe { ReadFile(raw(pipe), Some(&mut bytes), Some(&mut count), None) };
-        if let Err(error) = result {
-            if error.code() != ERROR_NO_DATA.to_hresult() {
-                return Err(error.into());
+        let count = match reader.poll() {
+            Err(e) if matches!(e.raw_os_error(), Some(109 | 232)) => {
+                decoder.finish()?;
+                return if closing { Ok(()) } else { Err(e) };
             }
-        } else if count == 0 {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "IPC peer closed"));
-        } else {
-            decoder.0.extend_from_slice(&bytes[..count as usize]);
-            while let Some(payload) = decoder.next()? {
+            result => result?,
+        };
+        let received = count.is_some();
+        if let Some(count) = count {
+            if count == 0 {
+                decoder.finish()?;
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "UI peer closed"));
+            }
+            if decoder.is_empty() {
+                read_deadline = Some(Instant::now() + FRAME_TIMEOUT);
+            }
+            decoder.push(&reader.data()[..count])?;
+            while let Some(frame) = decoder.next()? {
+                if closing {
+                    continue;
+                }
+                if !ready {
+                    if host {
+                        let welcome = protocol::accept_hello(frame, epoch)?;
+                        closing = matches!(welcome.body, Some(Body::Rejected(_)));
+                        ready = !closing;
+                        outgoing = Some(welcome);
+                    } else {
+                        epoch = protocol::accept_welcome(frame)?;
+                        ready = true;
+                        // Host publishes its retained latest snapshot after every
+                        // handshake; do not request a duplicate large startup frame.
+                    }
+                    if ready {
+                        crate::startup::event(format_args!(
+                            "IPC NEGOTIATED protocol=ui.v1 epoch={epoch} host={host}"
+                        ));
+                    }
+                    continue;
+                }
+                let payload = protocol::established(frame, epoch, host)?;
                 let mut mailbox = shared
                     .mailbox
                     .lock()
@@ -512,12 +567,16 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
                                 model.revision
                             ));
                         }
-                        mailbox.model = Some(*model);
+                        if received_revision.is_none_or(|r| model.revision > r) {
+                            received_revision = Some(model.revision);
+                            mailbox.model = Some(*model);
+                        }
                     }
                     Payload::Intent(intent) if host && mailbox.intents.len() < MAX_INTENTS => {
                         mailbox.intents.push_back(intent)
                     }
                     Payload::Shutdown if !host => return Ok(()),
+                    Payload::RequestSnapshot if host => last_revision = None,
                     _ => {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -528,8 +587,36 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
                 drop(mailbox);
                 shared.wake();
             }
+            if decoder.is_empty() {
+                read_deadline = None;
+            }
         }
-        thread::park_timeout(Duration::from_millis(8));
+        if !reader.active() {
+            reader.read()?;
+        }
+        // Wake on producer notification or either completion. No periodic poll
+        // delay on input/UI traffic; only explicit protocol deadlines time out.
+        let handles = [shared.activity.handle(), reader.event(), writer.event()];
+        let handle_count = if writer.active() { 3 } else { 2 };
+        let deadline = [
+            if !ready && !closing {
+                Some(handshake_deadline)
+            } else {
+                None
+            },
+            write_deadline,
+            read_deadline,
+            close_deadline,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        // A newly decoded Hello/Welcome/request may have prepared work after
+        // the write scheduling above. Loop once to submit it before waiting.
+        if received || (outgoing.is_some() && !writer.active()) {
+            continue;
+        }
+        wait(&handles[..handle_count], deadline)?;
     }
     Ok(())
 }
@@ -538,13 +625,353 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    struct RawPeer {
+        pipe: File,
+        decoder: Decoder,
+    }
+    impl RawPeer {
+        fn connect(name: &str) -> Self {
+            let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+            let mut handle = None;
+            wait_until(|| {
+                handle = unsafe {
+                    CreateFileW(
+                        PCWSTR(name.as_ptr()),
+                        GENERIC_READ.0 | GENERIC_WRITE.0,
+                        FILE_SHARE_MODE(0),
+                        None,
+                        OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+                        None,
+                    )
+                }
+                .ok();
+                handle.is_some()
+            });
+            Self {
+                pipe: unsafe { File::from_raw_handle(handle.unwrap().0) },
+                decoder: Decoder::default(),
+            }
+        }
+        fn send(&self, frame: wire::Frame) {
+            let mut op = Operation::new(&self.pipe).unwrap();
+            protocol::encode(&frame, op.buffer_mut()).unwrap();
+            let mut offset = 0;
+            while offset < op.len() {
+                op.write(offset).unwrap();
+                let mut count = None;
+                wait_until(|| {
+                    count = op.poll().unwrap();
+                    count.is_some()
+                });
+                offset += count.unwrap();
+            }
+        }
+        fn receive(&mut self) -> wire::Frame {
+            loop {
+                if let Some(f) = self.decoder.next().unwrap() {
+                    return f;
+                }
+                let mut op = Operation::new(&self.pipe).unwrap();
+                op.read().unwrap();
+                let mut count = None;
+                wait_until(|| {
+                    count = op.poll().unwrap();
+                    count.is_some()
+                });
+                assert_ne!(count.unwrap(), 0);
+                self.decoder.push(&op.data()[..count.unwrap()]).unwrap();
+            }
+        }
+        fn handshake(&mut self) -> u64 {
+            self.send(protocol::hello());
+            protocol::accept_welcome(self.receive()).unwrap()
+        }
+    }
+    fn raw_pair(label: &str) -> (PipeHostPort, String) {
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            r"\\.\pipe\rime.toy.raw.{label}.{}.{}",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        );
+        let host = PipeHostPort::create(&name, 0, 0).unwrap();
+        host.expect_process(std::process::id());
+        (host, name)
+    }
+    #[test]
+    fn rejected_handshake_then_reconnect_gets_latest_snapshot_and_new_epoch() {
+        let (mut host, name) = raw_pair("reconnect");
+        host.publish_model(UiModel {
+            revision: 42,
+            ..Default::default()
+        })
+        .unwrap();
+        {
+            let mut peer = RawPeer::connect(&name);
+            let mut hello = protocol::hello();
+            let Some(Body::Hello(h)) = &mut hello.body else {
+                panic!()
+            };
+            h.min_version = 2;
+            peer.send(hello);
+            assert!(matches!(
+                peer.receive().body,
+                Some(Body::Rejected(wire::Rejected { code: 1 }))
+            ));
+        }
+        let epoch = {
+            let mut peer = RawPeer::connect(&name);
+            let epoch = peer.handshake();
+            assert!(matches!(
+                peer.receive().body,
+                Some(Body::Snapshot(wire::Snapshot { revision: 42, .. }))
+            ));
+            peer.send(
+                protocol::frame(
+                    Payload::Presentation(UiPresentation {
+                        revision: 42,
+                        navigation: Default::default(),
+                    }),
+                    epoch,
+                )
+                .unwrap(),
+            );
+            wait_until(|| host.try_presentation().unwrap().is_some());
+            epoch
+        };
+        host.publish_model(UiModel {
+            revision: 43,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut peer = RawPeer::connect(&name);
+        let next = peer.handshake();
+        assert_ne!(next, epoch);
+        assert!(matches!(
+            peer.receive().body,
+            Some(Body::Snapshot(wire::Snapshot { revision: 43, .. }))
+        ));
+        peer.send(
+            protocol::frame(
+                Payload::Intent(UiIntent {
+                    revision: 43,
+                    action: crate::UiAction::SelectCandidate(0),
+                }),
+                epoch,
+            )
+            .unwrap(),
+        );
+        // A stale action closes only this connection and never enters the inbox.
+        let mut op = Operation::new(&peer.pipe).unwrap();
+        if op.read().is_ok() {
+            wait_until(|| matches!(op.poll(), Err(_) | Ok(Some(0))));
+        }
+        assert!(host.try_intent().unwrap().is_none());
+    }
+    #[test]
+    fn slow_reader_does_not_block_actions_or_worker_cancellation() {
+        let (mut host, name) = raw_pair("slow");
+        let mut peer = RawPeer::connect(&name);
+        let epoch = peer.handshake();
+        let mut m = UiModel {
+            revision: 77,
+            ..Default::default()
+        };
+        m.context.preedit = crate::Text::new("字".repeat(300_000));
+        host.publish_model(m).unwrap();
+        // Leave the much larger-than-pipe snapshot unread; the opposite
+        // direction must still deliver and cancellation must reap pending I/O.
+        peer.send(
+            protocol::frame(
+                Payload::Intent(UiIntent {
+                    revision: 77,
+                    action: crate::UiAction::SelectCandidate(0),
+                }),
+                epoch,
+            )
+            .unwrap(),
+        );
+        wait_until(|| host.try_intent().unwrap().is_some());
+        let start = Instant::now();
+        drop(host);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
+    fn disconnect_discards_queued_actions_and_presentation_before_reconnect() {
+        let (mut host, name) = raw_pair("discard");
+        {
+            let mut peer = RawPeer::connect(&name);
+            let epoch = peer.handshake();
+            peer.send(
+                protocol::frame(
+                    Payload::Intent(UiIntent {
+                        revision: 1,
+                        action: crate::UiAction::SelectCandidate(0),
+                    }),
+                    epoch,
+                )
+                .unwrap(),
+            );
+            peer.send(
+                protocol::frame(
+                    Payload::Presentation(UiPresentation {
+                        revision: 1,
+                        navigation: Default::default(),
+                    }),
+                    epoch,
+                )
+                .unwrap(),
+            );
+            wait_until(|| {
+                let mailbox = host.0.shared.mailbox.lock().unwrap();
+                mailbox.intents.len() == 1 && mailbox.presentation.is_some()
+            });
+        }
+        wait_until(|| {
+            let mailbox = host.0.shared.mailbox.lock().unwrap();
+            mailbox.intents.is_empty() && mailbox.presentation.is_none()
+        });
+        let mut peer = RawPeer::connect(&name);
+        peer.handshake();
+        assert!(host.try_intent().unwrap().is_none());
+        assert!(host.try_presentation().unwrap().is_none());
+        host.publish_model(UiModel {
+            revision: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(matches!(
+            peer.receive().body,
+            Some(Body::Snapshot(wire::Snapshot { revision: 2, .. }))
+        ));
+    }
+    #[test]
+    fn peers_closing_before_hello_do_not_stop_the_listener() {
+        let (mut host, name) = raw_pair("early-close");
+        for _ in 0..8 {
+            drop(RawPeer::connect(&name));
+        }
+        host.publish_model(UiModel {
+            revision: 9,
+            ..Default::default()
+        })
+        .unwrap();
+        let mut peer = RawPeer::connect(&name);
+        peer.handshake();
+        assert!(matches!(
+            peer.receive().body,
+            Some(Body::Snapshot(wire::Snapshot { revision: 9, .. }))
+        ));
+    }
+    #[test]
+    fn mismatched_os_peer_identity_cannot_deliver_a_model() {
+        for wrong_host in [false, true] {
+            let (mut host, name) = raw_pair("identity");
+            let wrong = std::process::id().wrapping_add(1);
+            if !wrong_host {
+                host.expect_process(wrong);
+            }
+            host.publish_model(UiModel {
+                revision: 1,
+                ..Default::default()
+            })
+            .unwrap();
+            let parent = if wrong_host {
+                wrong
+            } else {
+                std::process::id()
+            };
+            let mut view = PipeViewPort::connect(name, parent, 0, 0).unwrap();
+            wait_until(|| match view.try_model() {
+                Ok(None) => false,
+                Ok(Some(_)) => panic!("unauthenticated peer received a model"),
+                Err(_) => true,
+            });
+            assert!(host.try_intent().unwrap().is_none());
+        }
+    }
+    #[test]
+    #[ignore = "requires RIME_TEST_UI_EXE pointing to a built standalone UI"]
+    fn standalone_ui_hidden_snapshot_reload_and_shutdown() {
+        use crate::host::ui_process::UiProcess;
+        let source = std::path::PathBuf::from(
+            std::env::var_os("RIME_TEST_UI_EXE").expect("RIME_TEST_UI_EXE"),
+        );
+        for backend in ["legacy", "win10"] {
+            let serial = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let directory = std::env::temp_dir()
+                .join(format!("rime-ui-v1-smoke-{}-{serial}", std::process::id()));
+            std::fs::create_dir(&directory).unwrap();
+            struct Cleanup(std::path::PathBuf);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.0);
+                }
+            }
+            let _cleanup = Cleanup(directory.clone());
+            let executable = directory.join("rime.toy.ui.exe");
+            std::fs::copy(&source, &executable).unwrap();
+            let dll = source.parent().unwrap().join("rime.dll");
+            if dll.exists() {
+                std::fs::copy(dll, directory.join("rime.dll")).unwrap();
+            }
+            let config = include_str!("../../rime.toy.ui.toml.example").replacen(
+                "backend = \"legacy\"",
+                &format!("backend = \"{backend}\""),
+                1,
+            );
+            std::fs::write(directory.join("rime.toy.ui.toml"), &config).unwrap();
+            let name = format!(
+                r"\\.\pipe\rime.toy.ui-smoke.{}.{serial}",
+                std::process::id()
+            );
+            let mut host = PipeHostPort::create(&name, 0, 0).unwrap();
+            let mut child = UiProcess::new().unwrap();
+            child
+                .start(&executable, &name, |pid| host.expect_process(pid))
+                .unwrap();
+            host.publish_model(UiModel {
+                revision: 1,
+                ..Default::default()
+            })
+            .unwrap();
+            // Empty context hides the window. Feedback proves the real UI event
+            // loop consumed and presented it, without exercising desktop input.
+            wait_until(|| {
+                assert!(!child.exited(), "standalone UI exited during startup");
+                host.try_presentation()
+                    .unwrap()
+                    .is_some_and(|p| p.revision == 1)
+            });
+            host.reload_config().unwrap();
+            wait_until(|| {
+                assert!(!child.exited(), "standalone UI exited during reload");
+                host.try_presentation()
+                    .unwrap()
+                    .is_some_and(|p| p.revision == 1)
+            });
+            assert!(
+                child.shutdown(|| host.shutdown(), 2000),
+                "standalone UI failed graceful shutdown"
+            );
+            println!("UI v1 smoke passed: {backend}");
+        }
+    }
+
     #[test]
     fn named_pipe_roundtrip_across_processes() {
         use crate::protocol::view::UiAction;
         use std::os::windows::process::CommandExt;
         let name = format!(r"\\.\pipe\rime.toy.process-test.{}", std::process::id());
         let mut host = PipeHostPort::create(&name, 0, 0).unwrap();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        let peer = std::env::var_os("RIME_TEST_PEER_EXE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::current_exe().unwrap());
+        let mut child = std::process::Command::new(peer)
             .args([
                 "--exact",
                 "transport::named_pipe::tests::child_peer",
@@ -679,7 +1106,7 @@ mod tests {
         model.schema_icons.generation = 1;
         model.context.auxiliary = crate::Text::new("全寬文字");
         model.context.auxiliary_kind = Some(crate::protocol::model::AuxiliaryKind::FullShape);
-        // Exceeds the pipe buffer to exercise partial nonblocking writes.
+        // Exceeds the pipe buffer to exercise overlapped writes.
         model.context.preedit = crate::protocol::model::Text::new("字".repeat(100_000));
         host.publish_model(model.clone()).unwrap();
         let mut received = None;
@@ -756,23 +1183,37 @@ mod tests {
 
     #[test]
     fn frames_handle_fragmentation_and_invalid_lengths() {
-        let bytes = encode(Payload::Model(Box::default())).unwrap();
+        let mut bytes = Vec::new();
+        protocol::encode(
+            &protocol::frame(Payload::Model(Box::default()), 1).unwrap(),
+            &mut bytes,
+        )
+        .unwrap();
         let mut decoder = Decoder::default();
         for byte in &bytes[..bytes.len() - 1] {
-            decoder.0.push(*byte);
+            decoder.push(&[*byte]).unwrap();
             assert!(decoder.next().unwrap().is_none());
         }
-        decoder.0.push(*bytes.last().unwrap());
-        assert!(matches!(decoder.next().unwrap(), Some(Payload::Model(_))));
-        decoder.0 = ((MAX_FRAME + 1) as u32).to_le_bytes().to_vec();
+        decoder.push(&[*bytes.last().unwrap()]).unwrap();
+        assert!(matches!(
+            decoder.next().unwrap().unwrap().body,
+            Some(Body::Snapshot(_))
+        ));
+        decoder
+            .push(&((protocol::MAX_FRAME + 1) as u32).to_le_bytes())
+            .unwrap();
         assert!(decoder.next().is_err());
-        let bytes = serde_json::to_vec(&Envelope {
-            version: 99,
-            payload: Payload::Shutdown,
-        })
-        .unwrap();
-        decoder.0 = (bytes.len() as u32).to_le_bytes().to_vec();
-        decoder.0.extend(bytes);
-        assert!(decoder.next().is_err());
+        assert!(
+            protocol::established(
+                wire::Frame {
+                    protocol_version: 99,
+                    connection_epoch: 1,
+                    body: Some(Body::Shutdown(wire::Empty {}))
+                },
+                1,
+                false
+            )
+            .is_err()
+        );
     }
 }

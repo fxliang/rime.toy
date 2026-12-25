@@ -72,6 +72,8 @@ src/
 
 - [配置与使用指南](docs/guide.md)：详细示例、构建选项、热重载与诊断
 - [架构与数据流](docs/architecture.md)：模块职责、所有权和进程通信
+- [首版 IPC 协议总体规划](docs/ipc-protocol-v1.md)：已确认决策、TSF/服务化边界、输入交付、扩展流及文档索引
+- [Host↔UI Protobuf v1](docs/ipc-ui-v1.md)：当前连接的 schema、握手、epoch、消息和资源限制；与旧 JSON v6 需成套升级
 - [UI 迁移进度](docs/ui-migration.md)：已完成项、差异与后续任务
 - [构建验证记录](docs/build-validation.md)与[桌面验收清单](docs/desktop-acceptance.md)
 - [仓库说明](docs/repository.md)：独立历史的 `rust` 分支 worktree、构建产物与本地文件

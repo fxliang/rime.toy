@@ -1,0 +1,43 @@
+syntax = "proto3";
+package lab.fork_policy;
+// Experimental append-only variant of the pinned fork Update.
+// Existing tags match fork-reference/input.proto. New tags are lab-only;
+// this does not freeze production tags or negotiate a live fork feature.
+message ServerFrame { oneof body { Update update = 3; } }
+message Update {
+  uint64 seq = 1;
+  uint64 cancel_seq = 2;
+  bool handled = 3;
+  string commit = 4;
+  Composition composition = 5;
+  bool ascii_mode = 6;
+  bool open_emoji_panel = 7;
+  optional uint64 mode_indicator_id = 8;
+  Policy policy = 9;
+  CandidatePage candidate_page = 10;
+  bytes commit_utf16_le = 11;
+  uint32 text_encoding = 12;
+}
+message Composition {
+  string preedit = 1;
+  uint32 cursor_utf16 = 2;
+  string raw_input = 3;
+  uint64 candidates_seq = 4;
+  RendererPreedit renderer_preedit = 5;
+  bytes preedit_utf16_le = 6;
+}
+message RendererPreedit {
+  string text = 1;
+  uint32 cursor_utf16 = 2;
+  bytes text_utf16_le = 3;
+}
+message CandidatePage { repeated string candidates = 1; uint32 selected = 2; }
+message Policy { bool allow_rime_in_secure_fields = 1; }
+message Envelope {
+  uint64 request_id = 1;
+  uint64 session_id = 2;
+  uint64 context_id = 3;
+  uint64 generation = 4;
+  uint64 connection_epoch = 5;
+  bytes payload = 6;
+}

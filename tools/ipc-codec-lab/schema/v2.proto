@@ -1,0 +1,38 @@
+syntax = "proto3";
+package lab.v2;
+message Candidate {
+  string label = 1;
+  string text = 2;
+  string comment = 3;
+  bytes label16 = 4;
+  bytes text16 = 5;
+  bytes comment16 = 6;
+  repeated uint32 label_units = 7 [packed = true];
+  repeated uint32 text_units = 8 [packed = true];
+  repeated uint32 comment_units = 9 [packed = true];
+}
+message Frame {
+  uint32 version = 1;
+  uint32 kind = 2;
+  uint64 session = 3;
+  uint64 seq = 4;
+  uint64 cancel = 5;
+  uint64 applied = 6;
+  uint64 revision = 7;
+  uint64 stream = 8;
+  uint32 key = 9;
+  uint32 modifiers = 10;
+  bool handled = 11;
+  string text = 12;
+  string commit = 13;
+  repeated Candidate candidates = 14;
+  uint32 cursor = 15;
+  bytes text16 = 16;
+  bytes commit16 = 17;
+  repeated uint32 text_units = 18 [packed = true];
+  repeated uint32 commit_units = 19 [packed = true];
+  uint32 text_encoding = 20;
+  uint64 capabilities = 21;
+  uint32 chunk_offset = 22;
+  bool final_chunk = 23;
+}

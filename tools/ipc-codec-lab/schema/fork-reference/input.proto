@@ -1,0 +1,137 @@
+// Field-preserving reference; upstream comments/formatting removed.
+// Source and BSD-3-Clause license: README.md and LICENSE in this directory.
+syntax = "proto3";
+package weasel.input.v2;
+message ClientFrame {
+  oneof body {
+    Attach attach = 1;
+    Input input = 2;
+    Sync sync = 3;
+    Layout layout = 4;
+    Detach detach = 5;
+    Diagnostic diagnostic = 6;
+    Probe probe = 7;
+  }
+}
+message ServerFrame {
+  oneof body {
+    Attached attached = 1;
+    Rejected rejected = 2;
+    Update update = 3;
+    Synced synced = 4;
+    CandidateAction candidate_action = 5;
+    Busy busy = 6;
+    Snapshot snapshot = 7;
+  }
+}
+message Attach {
+  uint32 min_version = 1;
+  uint32 max_version = 2;
+  bytes session_id = 3;
+  Progress progress = 4;
+  optional bool ascii_mode = 5;
+  bytes tip_id = 6;
+}
+message Attached {
+  uint32 version = 1;
+  bytes session_id = 2;
+  uint64 last_seq = 3;
+  uint64 cancel_seq = 4;
+  bool ascii_mode = 5;
+  Policy policy = 6;
+  bool supports_probe = 7;
+}
+message Rejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_UNSUPPORTED_VERSION = 1;
+    REASON_NOT_READY = 2;
+    REASON_OVERLOADED = 3;
+  }
+  Reason reason = 1;
+  uint32 retry_after_ms = 2;
+}
+message Detach {}
+message Progress { uint64 cancel_seq = 1; uint64 applied_seq = 2; }
+message Input {
+  uint64 seq = 1;
+  Progress progress = 2;
+  oneof event {
+    Key key = 3;
+    SetMode set_mode = 4;
+    CandidateAction candidate_action = 5;
+  }
+}
+message Key {
+  int32 keycode = 1;
+  int32 modifiers = 2;
+  bool released = 3;
+  bool is_private = 4;
+}
+message SetMode { bool ascii_mode = 1; }
+message CandidateAction {
+  uint64 candidates_seq = 1;
+  oneof action {
+    uint32 select = 2;
+    bool page_previous = 3;
+    bool page_next = 4;
+    bool dismiss = 5;
+    bool open_emoji_panel = 6;
+  }
+}
+message Sync { Progress progress = 1; bool focused = 2; }
+message Synced {
+  uint64 cancel_seq = 1;
+  bool ascii_mode = 2;
+  uint64 last_seq = 3;
+  optional uint64 mode_indicator_id = 4;
+}
+message Layout {
+  uint64 applied_seq = 1;
+  Rect anchor = 2;
+  optional uint64 mode_indicator_id = 3;
+}
+message Rect { int32 left = 1; int32 top = 2; int32 right = 3; int32 bottom = 4; }
+message Update {
+  uint64 seq = 1;
+  uint64 cancel_seq = 2;
+  bool handled = 3;
+  string commit = 4;
+  Composition composition = 5;
+  bool ascii_mode = 6;
+  bool open_emoji_panel = 7;
+  optional uint64 mode_indicator_id = 8;
+  Policy policy = 9;
+  CandidatePage candidate_page = 10;
+}
+message CandidatePage { repeated string candidates = 1; uint32 selected = 2; }
+message Composition {
+  string preedit = 1;
+  uint32 cursor_utf16 = 2;
+  string raw_input = 3;
+  uint64 candidates_seq = 4;
+  RendererPreedit renderer_preedit = 5;
+}
+message RendererPreedit { string text = 1; uint32 cursor_utf16 = 2; }
+message Policy { bool allow_rime_in_secure_fields = 1; }
+message Diagnostic {
+  enum Level {
+    LEVEL_UNSPECIFIED = 0;
+    LEVEL_ERROR = 1;
+    LEVEL_WARN = 2;
+    LEVEL_INFO = 3;
+    LEVEL_DEBUG = 4;
+  }
+  Level level = 1;
+  string text = 2;
+}
+message Busy {}
+message Probe { uint64 id = 1; }
+message Snapshot {
+  uint64 probe_id = 1;
+  bytes session_id = 2;
+  uint64 last_seq = 3;
+  uint64 cancel_seq = 4;
+  bool ascii_mode = 5;
+  Composition composition = 6;
+}

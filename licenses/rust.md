@@ -8,8 +8,10 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | Crate | Version | Upstream license expression |
 | --- | --- | --- |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | bindgen | 0.69.5 | BSD-3-Clause |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| bytes | 1.12.2 | MIT |
 | cexpr | 0.6.0 | Apache-2.0/MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | clang-sys | 1.9.1 | Apache-2.0 |
@@ -35,6 +37,8 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | prettyplease | 0.2.37 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
+| prost | 0.14.6 | Apache-2.0 |
+| prost-derive | 0.14.6 | Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |

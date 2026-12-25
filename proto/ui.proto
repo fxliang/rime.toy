@@ -1,0 +1,124 @@
+syntax = "proto3";
+package rime.toy.ui.v1;
+
+// UI-only production contract. Input/TSF/AI domains are not assigned here.
+// Never reuse tags or change field units. Unknown required capabilities reject.
+message Frame {
+  uint32 protocol_version = 1;
+  uint64 connection_epoch = 2;
+  oneof body {
+    Hello hello = 10;
+    Welcome welcome = 11;
+    Rejected rejected = 12;
+    Snapshot snapshot = 20;
+    Intent intent = 21;
+    Presentation presentation = 22;
+    Empty reload_config = 23;
+    Empty shutdown = 24;
+    Empty request_snapshot = 25;
+  }
+}
+message Empty {}
+enum Role { ROLE_UNSPECIFIED = 0; ROLE_HOST = 1; ROLE_UI = 2; }
+// Capability 1: the complete UTF-8 UI snapshot/action contract in this file.
+// Capability 0 is invalid. Future capabilities are independently negotiated.
+message Hello {
+  uint32 min_version = 1;
+  uint32 max_version = 2;
+  Role role = 3;
+  repeated uint32 supported_capabilities = 4;
+  repeated uint32 required_capabilities = 5;
+}
+message Welcome {
+  Role role = 1;
+  repeated uint32 capabilities = 2;
+  uint32 max_frame_bytes = 3;
+}
+message Rejected {
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    CODE_VERSION = 1;
+    CODE_CAPABILITY = 2;
+    CODE_ROLE = 3;
+  }
+  Code code = 1;
+}
+message Range { uint32 start = 1; uint32 end = 2; }
+message Text {
+  string utf8 = 1;
+  Range highlight_utf16 = 2;
+  optional uint32 cursor_utf16 = 3;
+}
+message Candidate { string label = 1; string text = 2; string comment = 3; }
+enum AuxiliaryKind {
+  AUXILIARY_KIND_UNSPECIFIED = 0;
+  AUXILIARY_KIND_ASCII_MODE = 1;
+  AUXILIARY_KIND_FULL_SHAPE = 2;
+  AUXILIARY_KIND_OPTION = 3;
+  AUXILIARY_KIND_DEPLOYING = 4;
+}
+message Context {
+  Text preedit = 1;
+  optional string commit_preview = 2;
+  Text auxiliary = 3;
+  AuxiliaryKind auxiliary_kind = 4;
+  repeated Candidate candidates = 5;
+  uint32 highlighted = 6;
+  uint32 page = 7;
+  uint32 total_pages = 8;
+}
+message Status {
+  string schema_id = 1;
+  string schema_name = 2;
+  bool ascii_mode = 3;
+  bool composing = 4;
+  bool disabled = 5;
+  bool full_shape = 6;
+}
+message SchemaIcons {
+  optional string chinese = 1;
+  optional string ascii = 2;
+  optional string full = 3;
+  optional string half = 4;
+  uint64 generation = 5;
+}
+message Rect { float x = 1; float y = 2; float width = 3; float height = 4; }
+enum PanelPosition {
+  PANEL_POSITION_FOLLOW = 0;
+  PANEL_POSITION_CENTER = 1;
+  PANEL_POSITION_TOP_LEFT = 2;
+  PANEL_POSITION_TOP_CENTER = 3;
+  PANEL_POSITION_TOP_RIGHT = 4;
+  PANEL_POSITION_BOTTOM_LEFT = 5;
+  PANEL_POSITION_BOTTOM_CENTER = 6;
+  PANEL_POSITION_BOTTOM_RIGHT = 7;
+}
+message Snapshot {
+  uint64 revision = 1;
+  Context context = 2;
+  Status status = 3;
+  SchemaIcons schema_icons = 4;
+  Rect input_position = 5;
+  PanelPosition panel_position = 6;
+  optional string application_executable = 7;
+}
+message Intent {
+  uint64 revision = 1;
+  oneof action {
+    uint32 highlight_candidate = 2;
+    uint32 select_candidate = 3;
+    bool scroll_candidates_down = 4;
+    bool move_candidate_down = 5;
+  }
+}
+enum NavigationKey {
+  NAVIGATION_KEY_UP = 0;
+  NAVIGATION_KEY_DOWN = 1;
+  NAVIGATION_KEY_LEFT = 2;
+  NAVIGATION_KEY_RIGHT = 3;
+}
+message Presentation {
+  uint64 revision = 1;
+  // Exactly four distinct keys: screen up/down/left/right -> engine directions.
+  repeated NavigationKey navigation = 2;
+}

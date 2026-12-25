@@ -4,8 +4,9 @@
 
 UI 接口保持后端独立。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及其集成形式尚未确定；现有接口不代表已承诺实现这些后端。
 
-TSF、多客户端输入、服务化和未来双向异步扩展的实施计划见
-[TSF 与服务化 IPC 实施计划](ipc-service-plan.md)。该计划尚未改变本文描述的当前实现。
+TSF、多客户端输入、服务化和未来双向异步扩展统一见
+[首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
+编码与分用途文本规则见 [编码决策](ipc-encoding-decision.md)；当前 UI 传 UTF-8，尚未启用可选 UTF-16 表示。
 
 ## 模块关系图
 
@@ -80,7 +81,7 @@ sequenceDiagram
 
 独立候选 UI 进程不需要拥有 `RimePort`，不接收 consumed/commit，也不接管物理按键或文本注入。它接收 model 和配置重载控制指令，回传意图。
 
-宿主 FileWatcher 按 watch_files 加宿主配置本身监视文件，每秒主循环合并变化并延迟至少 300ms 处理。UI TOML 变化发送独立 ReloadConfig 信号；local/named pipe 各有单槽合并标志，不依赖 model revision。UI 收到后自行校验 EXE 旁配置，成功才替换样式并将 controller 标记 dirty，沿用 model/revision 重绘；非法或缺失文件保留原样式并记录错误。宿主文件变化则使用不回退默认值的 load_existing，校验启动参数差异，预先准备新 caret tracker/watcher 后替换语言、提示时长、定位、app_options 和监听列表。数据目录、rime、use_caret_hook 或未知字段改变时拒绝整次热重载并提示重启。引擎选项暂时设置失败不回滚已接受配置，而是保留步骤等待重试；删除全部规则也要恢复原快照。语言/时长更新只移除宿主限时提示，保留引擎上下文。其他明确监视的文件交给 watch_deploy::Pending，所有事件静默至少 300ms 后在启用且空闲时开始一次部署；维护期变化保留到下一批，删除监听取消待处理项，不监视部署输出。协议版本为 6，host/UI 应成套更新。
+宿主 FileWatcher 按 watch_files 加宿主配置本身监视文件，每秒主循环合并变化并延迟至少 300ms 处理。UI TOML 变化发送独立 ReloadConfig 信号；local/named pipe 各有单槽合并标志，不依赖 model revision。UI 收到后自行校验 EXE 旁配置，成功才替换样式并将 controller 标记 dirty，沿用 model/revision 重绘；非法或缺失文件保留原样式并记录错误。宿主文件变化则使用不回退默认值的 load_existing，校验启动参数差异，预先准备新 caret tracker/watcher 后替换语言、提示时长、定位、app_options 和监听列表。数据目录、rime、use_caret_hook 或未知字段改变时拒绝整次热重载并提示重启。引擎选项暂时设置失败不回滚已接受配置，而是保留步骤等待重试；删除全部规则也要恢复原快照。语言/时长更新只移除宿主限时提示，保留引擎上下文。其他明确监视的文件交给 watch_deploy::Pending，所有事件静默至少 300ms 后在启用且空闲时开始一次部署；维护期变化保留到下一批，删除监听取消待处理项，不监视部署输出。协议已迁移为 UI Protobuf v1，host/UI 应成套更新。
 
 schema 级覆盖也只在 UI 侧处理：`backends.legacy.schema_styles.<schema_id>` 的原始字段合入全局 style 后统一解析，生成一份全局样式及按 ID 索引的已校验样式表。LegacyBackend 在每次 model 的 schema_id 改变时选择对应表项，无匹配时恢复全局，即使 context 为空也更新选择。主题/字体别名/本地字体集仍由全局提供，切换无需 I/O 或字体资源重建。整份配置重载时先校验所有方案并构建共享字体资源，成功后才替换表并按当前 ID 生效；不携带 backend 样式到 host/engine，也不读取 schema YAML 样式。
 
@@ -104,7 +105,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/host/controller.rs`、`src/host/notifications.rs` | `AppHost`：按键/操作调度、权威 model、输入结果、限时 AUX 提示 | `UiBackend`、具体 view、HWND |
 | `src/protocol/view.rs` | 宿主与 view 两端端口、意图和通道错误 | 引擎调用、具体 view |
 | `src/transport/local.rs` | 进程内 UI transport，供嵌入和测试 | Rime、布局和绘制 |
-| `src/transport/named_pipe.rs` | 有界 JSON framing、pipe worker、消息唤醒和邮箱 | 引擎、布局和绘制 |
+| `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、鼠标 hook、连接宿主 | 引擎、commit 注入 |
 | `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、legacy 截图适配 | 引擎、IPC 样式 |
@@ -134,7 +135,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - DirectComposition view 拥有样式、布局与命中区域；其 host 拥有 HWND 和图形资源。
 - Windows runtime 持有宿主、UI 子进程与 Job Object；UI 子进程拥有基座和 view。
 
-`UiModel` 包含 context、status、schema_icons、application、input_position、panel_position 和 revision。宿主合并引擎状态、通用应用身份和平台位置，每次改变递增 revision；UI 基座接收后保留该序号，不重新编号。`panel_position` 为通用面板对齐偏好，不携带 backend 样式；UI 用实际尺寸和鼠标锚点所在屏幕工作区解析固定位置。固定位置停用 sticky 上翻；全屏继续居中，纯图标跟随设置可覆盖固定对齐。当前 IPC 版本为 6；context.commit_preview 是引擎提供的通用提交预览文本，legacy 的 preedit.rs 在本地副本上处理 composition/preview/preview_all，样式及拼接结果不写回引擎或 host model。
+`UiModel` 包含 context、status、schema_icons、application、input_position、panel_position 和 revision。宿主合并引擎状态、通用应用身份和平台位置，每次改变递增 revision；UI 基座接收后保留该序号，不重新编号。`panel_position` 为通用面板对齐偏好，不携带 backend 样式；UI 用实际尺寸和鼠标锚点所在屏幕工作区解析固定位置。固定位置停用 sticky 上翻；全屏继续居中，纯图标跟随设置可覆盖固定对齐。当前 IPC 为 UI Protobuf v1；context.commit_preview 是引擎提供的通用提交预览文本，legacy 的 preedit.rs 在本地副本上处理 composition/preview/preview_all，样式及拼接结果不写回引擎或 host model。领域 Text 仍以 UTF-8 byte offsets 表达范围，wire 适配器显式映射并校验 UTF-16 code-unit offsets。
 
 同一连接内基座只接受比已接收版本更新的快照。基座只在快照成功呈现后接受交互；
 同一已呈现内容的 hover/press 装饰等待重绘时，仍允许释放/取消；新 model、
@@ -221,11 +222,11 @@ Host 与 UI 在创建窗口前启用 per-monitor V2 DPI awareness。view 不查�
 - 主程序先取得 `Local\rime.toy.single-instance` mutex，再加载配置、创建消息队列与 pipe 并启动 UI；之后才初始化宿主 COM、托盘与 Rime。UI 不等待宿主 COM，两边的 COM 初始化可并行；第二个实例直接退出。
 - 加载配置后、引擎初始化前取得原版 WeaselDeployerExclusiveMutex；启用持有、停用释放，停用时手动维护临时持有至结束。冲突拒绝启动/启用/维护，退出/重启走 RAII。该对象按原版检查命名对象是否存在，不作为可等待的线程锁。
 - SystemIme 在延后刷新阶段用每次上限 10ms 的 IMM 消息查询/关闭当前焦点对应的系统 IME，记录自己关闭的 HWND/线程/PID；切目标、停用、维护和正常退出恢复。键盘 hook 不发送 IMM 消息。Win32 消息替身测试不证明 TSF-only IME、首键竞争或真实应用兼容；异常终止不保证恢复。
-- 使用相邻的 `rime-toy-ui.exe`，通过显式 executable 路径启动。子进程先暂停创建，加入设置 `KILL_ON_JOB_CLOSE` 的 Job Object 后恢复；不继承主程序句柄。
+- 使用相邻的 `rime.toy.ui.exe`，通过显式 executable 路径启动。子进程先暂停创建，加入设置 `KILL_ON_JOB_CLOSE` 的 Job Object 后恢复；不继承主程序句柄。
 - UI 恢复执行后，宿主才在原线程初始化 Rime；UI 的连接和图形资源初始化可与引擎并行，不等待首份 model。正常启动调用 `start_maintenance(false)`，确需维护时 join，完成配置部署与 session 创建后才安装 keyboard hook、进入宿主消息循环。初始化失败时局部子进程 owner 负责清理，不留孤立 UI。尚未提供独立的 UI-ready 握手或启动期间的宿主消息泵。
-- pipe 仅接收本机客户端，首个实例独占；两端核对 OS 进程 ID。连接名称包含主程序 PID、时间与连接序号，每次重启换新连接。
-- 帧为 4 字节 little-endian 长度加 JSON envelope（协议版本 6），最大 2MiB。消息为 `Model`、`ReloadConfig`、`Intent`、`Presentation` 或 `Shutdown`。Presentation 使用单槽合并，Intent 仍为独立 FIFO。不支持的版本、超限帧及方向错误会断开连接。
-- byte pipe 使用非阻塞模式，worker 每 8ms 检查收发并按 8KiB 分块写入；端口方法只访问内存邮箱。model 保留最新快照，意图 FIFO 上限为 64；发送队列满时拒绝新意图，接收队列溢出时断开。
+- pipe 使用 owner-only DACL，只接收本机客户端，首个实例独占；两端核对 OS 进程 ID。连接名称包含主程序 PID、时间与连接序号，每次重启换新连接。
+- 帧为 4 字节 little-endian 长度加 Protobuf body，最大 2MiB，控制消息最多 4KiB；首轮 Hello/Welcome 协商 v1/UTF-8 能力及连接 epoch。随后传 Snapshot、ReloadConfig、Intent、Presentation、Shutdown 或 RequestSnapshot，所有帧校验方向和 epoch。与旧 JSON v6 不互通。
+- byte pipe 使用 overlapped I/O，同一个 worker 同时挂起独立 read/write，通过完成事件与邮箱事件唤醒；端口方法只访问内存邮箱。model 保留最新快照，意图 FIFO 上限为 64；发送队列满时拒绝新意图，接收队列溢出时断开。重连自动发送最新 model，不重放旧意图。
 - 子进程连接等待最多 5 秒。连接关闭后 UI 退出。主程序每秒检查子进程，异常退出至少间隔 3 秒重启；连续失败最多 3 次，稳定运行 30 秒后恢复预算。托盘可手动重启并重置预算。
 - 托盘「退出」或系统结束会话走统一清理：停止消息循环、移除键盘 hook、发送 Shutdown、等待 UI 750ms、终止仍存活的 UI，然后释放引擎、pipe worker、托盘等资源，最后释放 mutex。
 - 主程序退出导致 Job Object 的最后一个句柄关闭时，系统清理已加入 job 的 UI 子进程，包括主程序被终止的情况。
@@ -241,6 +242,8 @@ sequenceDiagram
     H->>U: ResumeThread
     par UI 预热
         U->>H: 连接 pipe worker，双方检查 PID
+        U->>H: Hello：版本范围 / UI_UTF8 能力
+        H-->>U: Welcome：v1 / 新 epoch
         U->>U: 初始化窗口与图形资源，进入 UI 消息循环
     and 引擎初始化
         H->>H: 初始化宿主 COM、托盘
@@ -265,10 +268,10 @@ sequenceDiagram
   `rime.toy.ui.toml`，可选 `legacy`（DirectComposition）或 `win10`
   （D2D HWND render target）。`Backend` 枚举在候选进程分派 `UiBackend`，
   配置重载时先解析活动后端并准备资源，成功后替换。配置段按后端隔离，
-  不加入 `UiModel`，本批不改 IPC 版本。迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
+  不加入 `UiModel`。IPC v1 已接入，迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
 - 绘制已离开主程序；同步 `RimePort` 仍可能阻塞键盘 hook。UI 鼠标 hook 与自己的绘制仍共用 UI 线程。
-- worker 使用短周期检查；尚未改用 overlapped I/O。卡住但未退出的 UI 不会自动被 watchdog 重启，可从托盘手动重启。
-- IPC 没有动作确认、自动重发或版本协商；断线时未执行的意图可能丢失。过期操作直接丢弃，UI 暂时卡住时点击可能无效果。
+- worker 已使用 overlapped I/O 和有界握手/半帧/写超时；不在超时内强制重启仍活跃但不绘制的 UI，可从托盘手动重启。
+- IPC 已有版本/能力协商和连接 epoch，仍没有动作确认或自动重发；断线时未执行的意图可能丢失。过期操作直接丢弃，UI 暂时卡住时点击可能无效果。
 - 请求执行后响应丢失的结果不确定性，仍需请求编号与去重协议处理。
 - 同 crate 内已有接口隔离，但还没有分拆为独立发布的协议/基座/后端 crates。
 - 已有 model revision 防过期 action；目标窗口/输入会话 token 尚未实现，无法证明窗口切换后延迟 commit 一定投向原窗口。不能把 revision 测试当作焦点隔离验收。

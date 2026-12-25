@@ -1,0 +1,45 @@
+param(
+    [string[]]$Targets = @("x86_64-pc-windows-msvc", "i686-pc-windows-msvc")
+)
+
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+$SavedPeer = $env:RIME_TEST_PEER_EXE
+$SavedUi = $env:RIME_TEST_UI_EXE
+Push-Location $Root
+try {
+    $Fixtures = @{}
+    foreach ($Target in $Targets) {
+        & cargo.exe build --locked --release --no-default-features --bin rime-toy-ui --target $Target
+        if ($LASTEXITCODE -ne 0) { throw "UI build failed: $Target" }
+        $Messages = & cargo.exe test --locked --no-default-features --lib --target $Target --no-run --message-format=json
+        if ($LASTEXITCODE -ne 0) { throw "Protocol fixture build failed: $Target" }
+        $Artifacts = @($Messages | ForEach-Object {
+            $Entry = $_ | ConvertFrom-Json
+            if ($Entry.reason -eq "compiler-artifact" -and $Entry.executable -and $Entry.target.name -eq "rime_toy") {
+                $Entry.executable
+            }
+        })
+        if ($Artifacts.Count -ne 1) { throw "Expected one library test executable: $Target" }
+        $Fixtures[$Target] = $Artifacts[0]
+    }
+    foreach ($Target in $Targets) {
+        Remove-Item Env:RIME_TEST_PEER_EXE -ErrorAction SilentlyContinue
+        $Fixture = $Fixtures[$Target]
+        & $Fixture "transport::" --nocapture
+        if ($LASTEXITCODE -ne 0) { throw "Protocol tests failed: $Target" }
+        $env:RIME_TEST_UI_EXE = Join-Path $Root "target\$Target\release\rime-toy-ui.exe"
+        & $Fixture --exact transport::named_pipe::tests::standalone_ui_hidden_snapshot_reload_and_shutdown --ignored --nocapture
+        if ($LASTEXITCODE -ne 0) { throw "Standalone UI smoke failed: $Target" }
+        foreach ($Peer in $Targets) {
+            if ($Peer -eq $Target) { continue }
+            $env:RIME_TEST_PEER_EXE = $Fixtures[$Peer]
+            & $Fixture --exact transport::named_pipe::tests::named_pipe_roundtrip_across_processes --nocapture
+            if ($LASTEXITCODE -ne 0) { throw "Cross-architecture protocol test failed: $Target -> $Peer" }
+        }
+    }
+} finally {
+    $env:RIME_TEST_PEER_EXE = $SavedPeer
+    $env:RIME_TEST_UI_EXE = $SavedUi
+    Pop-Location
+}

@@ -1,0 +1,11 @@
+[package]
+name = "ui-protocol-codegen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+prost-build = "=0.14.6"
+protoc-bin-vendored = "=3.3.0"
