@@ -106,6 +106,15 @@ pub struct UiControlResponse {
     pub payload: Option<serde_json::Value>,
 }
 
+/// Backend catalog item reported by the UI; contains no implementation details.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackendEntry {
+    pub id: String,
+    pub name: String,
+    pub available: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiLinkError {
     pub message: String,

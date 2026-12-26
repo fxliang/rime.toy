@@ -51,6 +51,7 @@ pub(super) struct Runtime {
     pub(super) watched_deploy: super::watch_deploy::Pending,
     pub(super) system_ime: super::system_ime::SystemIme,
     pub(super) ui_backend: String,
+    pub(super) ui_backends: Vec<crate::protocol::view::BackendEntry>,
 }
 
 impl Runtime {
@@ -78,6 +79,7 @@ impl Runtime {
             language: self.config.language.clone(),
             position: self.config.position_type,
             backend: self.ui_backend.clone(),
+            backends: self.ui_backends.clone(),
             schema: self.host.model().status.schema_id.clone(),
             schemas,
             options,
@@ -142,18 +144,25 @@ impl Runtime {
                     "TRAY BACKEND SELECT current={} next={backend}",
                     self.ui_backend
                 ));
-                if self.ui_backend != backend {
-                    self.host
-                        .send_ui_control(crate::protocol::view::UiControlRequest {
-                            request_id: 1,
-                            action: "set_active_backend".into(),
-                            backend: backend.into(),
-                            payload: None,
-                        })?;
-                    crate::startup::event(format_args!(
-                        "UI BACKEND CONTROL REQUESTED backend={backend}"
-                    ));
-                }
+                self.host
+                    .send_ui_control(crate::protocol::view::UiControlRequest {
+                        request_id: 1,
+                        action: "set_active_backend".into(),
+                        backend: backend.clone(),
+                        payload: None,
+                    })?;
+                crate::startup::event(format_args!(
+                    "UI BACKEND CONTROL REQUESTED backend={backend}"
+                ));
+            }
+            Command::RefreshBackends => {
+                self.host
+                    .send_ui_control(crate::protocol::view::UiControlRequest {
+                        request_id: 2,
+                        action: "refresh_backends".into(),
+                        backend: String::new(),
+                        payload: None,
+                    })?;
             }
             Command::Language(language) => {
                 self.config
@@ -308,6 +317,17 @@ impl Runtime {
             crate::startup::measure("host.ui.restart.replace_port", || {
                 self.host.replace_ui_port(port)
             });
+            self.ui_backend.clear();
+            self.ui_backends.clear();
+            for (request_id, action) in [(1, "get_active_backend"), (2, "list_backends")] {
+                self.host
+                    .send_ui_control(crate::protocol::view::UiControlRequest {
+                        request_id,
+                        action: action.into(),
+                        backend: String::new(),
+                        payload: None,
+                    })?;
+            }
             self.schedule_refresh();
             Ok(())
         })();

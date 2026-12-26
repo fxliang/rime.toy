@@ -1,0 +1,29 @@
+id = "example.horizontal"
+name = "WASM Horizontal"
+version = "0.1.0"
+abi_version = 1
+module = "ui.wasm"
+
+[[settings]]
+key = "font_face"
+title = "Font family"
+reload = "live"
+kind = { type = "text", default = "Microsoft YaHei UI" }
+
+[[settings]]
+key = "font_point"
+title = "Font size"
+reload = "live"
+kind = { type = "number", default = 14.0, min = 6.0, max = 72.0, step = 1.0 }
+
+[[settings]]
+key = "max_width"
+title = "Maximum width"
+reload = "live"
+kind = { type = "number", default = 800.0, min = 160.0, max = 8192.0, step = 1.0 }
+
+[[settings]]
+key = "theme"
+title = "Theme"
+reload = "live"
+kind = { type = "enum", default = "system", values = ["system", "light", "dark"] }

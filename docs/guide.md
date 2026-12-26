@@ -432,7 +432,7 @@ powershell -ExecutionPolicy Bypass -File tests/build_scripts.ps1
 不指定 `-Target` 时使用 `rustc.exe -vV` 报告的 host。脚本始终显式传递 Cargo target，使用对应依赖及 `target/<target>/{debug,release}` 输出目录，防止机器配置改变实际编译架构：
 
 ```powershell
-rustup.exe target add i686-pc-windows-msvc x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+rustup.exe target add i686-pc-windows-msvc x86_64-pc-windows-msvc aarch64-pc-windows-msvc wasm32-unknown-unknown
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target i686-pc-windows-msvc
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target aarch64-pc-windows-msvc
@@ -444,7 +444,7 @@ GitHub Actions 始终从官方 Release 下载，不使用本地 URL 代理。仅
 
 构建与测试脚本临时设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，退出时恢复原值，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不再固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述脚本。
 
-构建脚本同时生成 `rime.toy.exe` 和不启用 librime feature 的 `rime.toy.ui.exe`，两者必须放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。Cargo 包名和 host binary target 为 `rime-toy`，crate 为 `rime_toy`，UI binary target 为 `rime-toy-ui`；构建脚本复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build --release --target x86_64-pc-windows-msvc --no-default-features --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。
+构建脚本同时生成 `rime.toy.exe` 和不启用 librime feature 的 `rime.toy.ui.exe`，两者必须放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。Cargo 包名和 host binary target 为 `rime-toy`，crate 为 `rime_toy`，UI binary target 为 `rime-toy-ui`；构建脚本复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build --release --target x86_64-pc-windows-msvc --no-default-features --features ui-runtime --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。默认 host 构建不引入具体 UI 后端及 Wasmi；完整回归使用 `scripts/test.ps1 --features ui-runtime --all-targets`。
 
 x86/x64 host 构建需要 MSVC x64/x86 工具中的 `ml.exe`、`ml64.exe` 和 `link.exe`。探针由汇编源码生成并嵌入 host，生成文件只留在 `target`；ARM64 与 UI-only 跳过汇编。详见[探针说明](../resource/caret-hook-origin.md)。
 

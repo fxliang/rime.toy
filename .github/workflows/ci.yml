@@ -73,7 +73,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},wasm32-unknown-unknown
           components: rustfmt, rust-docs
 
       - name: Prepare build tools
@@ -103,6 +103,7 @@ jobs:
           cargo.exe fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { throw "Rust format check failed." }
           & ./tests/build_scripts.ps1
+          & ./tests/build_boundaries.ps1 -Target '${{ matrix.target }}'
           & ./tests/test_script_args.ps1
           & ./scripts/check-licenses.ps1
           & ./tests/license_inventory.ps1
@@ -112,11 +113,15 @@ jobs:
 
       - name: Run tests
         if: matrix.run-tests
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --all-targets --quiet '--' --test-threads=1
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --features ui-runtime --all-targets --quiet '--' --test-threads=1
 
       - name: Compile ARM64 tests
         if: ${{ !matrix.run-tests }}
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --all-targets --quiet
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --features ui-runtime --all-targets --quiet
+
+      - name: Test Rust WASM backends
+        if: matrix.run-tests
+        run: ./scripts/test-wasm.ps1 -Target '${{ matrix.target }}' -UseExistingWasm
 
       - name: Package
         run: ./scripts/package.ps1 -Target '${{ matrix.target }}' -Version $env:PACKAGE_VERSION
@@ -147,7 +152,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: i686-pc-windows-msvc,x86_64-pc-windows-msvc
+          targets: i686-pc-windows-msvc,x86_64-pc-windows-msvc,wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
         with:

@@ -156,33 +156,45 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             SESSION.with(|session| {
                 let mut session = session.borrow_mut();
                 let session = session.as_mut().unwrap();
-                match session.try_control_request() {
-                    Ok(Some(request)) => {
-                        startup::event(format_args!(
-                            "UI CONTROL REQUEST id={} action={} backend={}",
-                            request.request_id, request.action, request.backend
-                        ));
-                        let response = session
-                            .ui_mut()
-                            .backend_mut()
-                            .control(request, &config_path);
-                        if response.success {
-                            session.ui_mut().mark_dirty();
-                            CAPTURE_CLICK.with(|click| click.borrow_mut().take());
+                loop {
+                    match session.try_control_request() {
+                        Ok(Some(request)) => {
+                            startup::event(format_args!(
+                                "UI CONTROL REQUEST id={} action={} backend={}",
+                                request.request_id, request.action, request.backend
+                            ));
+                            let model = session.ui().model().clone();
+                            let response = session.ui_mut().backend_mut().control_with_model(
+                                request,
+                                &config_path,
+                                Some(&model),
+                            );
+                            if response.success {
+                                session.ui_mut().mark_dirty();
+                                CAPTURE_CLICK.with(|click| click.borrow_mut().take());
+                            }
+                            startup::event(format_args!(
+                                "UI CONTROL RESPONSE id={} success={} backend={}",
+                                response.request_id, response.success, response.backend
+                            ));
+                            if let Err(error) = session.send_control_response(response) {
+                                startup::event(format_args!("UI CONTROL RESPONSE ERROR {error}"));
+                            }
                         }
-                        startup::event(format_args!(
-                            "UI CONTROL RESPONSE id={} success={} backend={}",
-                            response.request_id, response.success, response.backend
-                        ));
-                        if let Err(error) = session.send_control_response(response) {
-                            startup::event(format_args!("UI CONTROL RESPONSE ERROR {error}"));
+                        Ok(None) => break,
+                        Err(error) => {
+                            startup::event(format_args!("UI CONTROL REQUEST ERROR {error}"));
+                            break;
                         }
                     }
-                    Ok(None) => {}
-                    Err(error) => startup::event(format_args!("UI CONTROL REQUEST ERROR {error}")),
                 }
+                let model = session.ui().model().clone();
                 match session.take_config_reload() {
-                    Ok(true) => match session.ui_mut().backend_mut().reload_config(&config_path) {
+                    Ok(true) => match session
+                        .ui_mut()
+                        .backend_mut()
+                        .reload_with_model(&config_path, Some(&model))
+                    {
                         Ok(()) => {
                             session.ui_mut().mark_dirty();
                             CAPTURE_CLICK.with(|click| click.borrow_mut().take());

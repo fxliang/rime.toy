@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    #[cfg(feature = "ui-runtime")]
     generate_xaml_bindings();
     compile_caret_probes();
     let resource = compile_resource();
@@ -21,6 +22,7 @@ fn main() {
     println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
 }
 
+#[cfg(feature = "ui-runtime")]
 fn generate_xaml_bindings() {
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());

@@ -962,6 +962,7 @@ mod tests {
             assert!(host.try_intent().unwrap().is_none());
         }
     }
+    #[cfg(feature = "ui-runtime")]
     #[test]
     #[ignore = "requires RIME_TEST_UI_EXE pointing to a built standalone UI"]
     fn standalone_ui_snapshot_reload_switch_and_shutdown() {
@@ -969,8 +970,11 @@ mod tests {
         let source = std::path::PathBuf::from(
             std::env::var_os("RIME_TEST_UI_EXE").expect("RIME_TEST_UI_EXE"),
         );
-        for backend in crate::ui::requirements::BACKENDS {
-            if crate::ui::requirements::check(backend).is_err() {
+        for backend in crate::ui::requirements::BACKENDS
+            .into_iter()
+            .chain(["wasm:example.horizontal", "wasm:example.vertical"])
+        {
+            if !backend.starts_with("wasm:") && crate::ui::requirements::check(backend).is_err() {
                 println!("UI smoke skipped on unsupported OS: {backend}");
                 continue;
             }
@@ -991,6 +995,22 @@ mod tests {
             let _cleanup = Cleanup(directory.clone());
             let executable = directory.join("rime.toy.ui.exe");
             std::fs::copy(&source, &executable).unwrap();
+            for name in ["example.horizontal", "example.vertical"] {
+                let package = directory.join("backend").join(name);
+                std::fs::create_dir_all(&package).unwrap();
+                for file in ["backend.toml", "ui.wasm"] {
+                    std::fs::copy(
+                        source
+                            .parent()
+                            .unwrap()
+                            .join("backend")
+                            .join(name)
+                            .join(file),
+                        package.join(file),
+                    )
+                    .unwrap();
+                }
+            }
             let dll = source.parent().unwrap().join("rime.dll");
             if dll.exists() {
                 std::fs::copy(dll, directory.join("rime.dll")).unwrap();
@@ -1032,7 +1052,7 @@ mod tests {
                     .is_some_and(|p| p.revision == 1)
             });
             println!("UI v1 smoke reload received: {backend}");
-            if backend == "eleven" {
+            if backend == "eleven" || backend.starts_with("wasm:") {
                 // Empty snapshots cannot catch scene/service borrow conflicts.
                 // Keep candidates live while switching away from and back to
                 // eleven, and require presentation feedback from the child.
@@ -1062,7 +1082,7 @@ mod tests {
                         .unwrap()
                         .is_some_and(|p| p.revision == 2)
                 });
-                for (request_id, next) in [(101, "win10"), (102, "eleven")] {
+                for (request_id, next) in [(101, "win10"), (102, backend)] {
                     host.send_control(crate::protocol::view::UiControlRequest {
                         request_id,
                         action: "set_active_backend".into(),

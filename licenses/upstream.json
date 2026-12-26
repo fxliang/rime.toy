@@ -183,5 +183,21 @@
     "output": "data/CC-BY-SA-3.0.txt",
     "commit": "c4a7237ec8f4654e867546f9f409749300f1bf4c",
     "url": "https://github.com/spdx/license-list-data/blob/c4a7237ec8f4654e867546f9f409749300f1bf4c/text/CC-BY-SA-3.0.txt"
+  },
+  {
+    "repository": "bytecodealliance/wasm-tools",
+    "ref": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+    "path": "LICENSE-MIT",
+    "output": "wasmparser/MIT.txt",
+    "commit": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+    "url": "https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT"
+  },
+  {
+    "repository": "wasmi-labs/wasmi",
+    "ref": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "path": "LICENSE-MIT",
+    "output": "wasmi/MIT.txt",
+    "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "url": "https://github.com/wasmi-labs/wasmi/blob/73043945031ca07ab283bcad9d0d45c0c01cb4c7/LICENSE-MIT"
   }
 ]

@@ -501,7 +501,7 @@ mod tests {
     impl UiBackend for TestShell {
         type Error = windows::core::Error;
 
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             UiBackend::name(&self.view)
         }
 

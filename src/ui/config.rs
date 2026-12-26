@@ -15,6 +15,10 @@ pub enum BackendConfig {
     Win10(super::backends::win10::Settings),
     Abc(super::backends::abc::Settings),
     Eleven(super::backends::eleven::Settings),
+    Wasm {
+        plugin: super::registry::Plugin,
+        settings: serde_json::Value,
+    },
 }
 
 impl BackendConfig {
@@ -24,6 +28,7 @@ impl BackendConfig {
             Self::Win10(_) => "win10",
             Self::Abc(_) => "abc",
             Self::Eleven(_) => "eleven",
+            Self::Wasm { .. } => "wasm",
         }
     }
 }
@@ -78,9 +83,7 @@ impl LegacyConfig {
 
 impl UiConfig {
     pub fn backend_settings(path: &Path, backend: &str) -> io::Result<serde_json::Value> {
-        if !super::requirements::BACKENDS.contains(&backend) {
-            return Err(invalid(format!("unsupported UI backend: {backend}")));
-        }
+        super::registry::Registry::discover(path)?.check(backend)?;
         let config = Self::load(path)?;
         let value = config
             .backends
@@ -95,9 +98,7 @@ impl UiConfig {
         backend: &str,
         patch: &serde_json::Value,
     ) -> io::Result<()> {
-        if !super::requirements::BACKENDS.contains(&backend) {
-            return Err(invalid(format!("unsupported UI backend: {backend}")));
-        }
+        super::registry::Registry::discover(path)?.check(backend)?;
         let original = fs::read_to_string(path).unwrap_or_default();
         let mut document: toml::Table = if original.is_empty() {
             toml::Table::new()
@@ -135,11 +136,7 @@ impl UiConfig {
     }
 
     pub fn save_backend_selection(path: &Path, backend: &str) -> io::Result<()> {
-        if !super::requirements::BACKENDS.contains(&backend) {
-            return Err(invalid(format!(
-                "unsupported UI backend: {backend} (available: legacy, win10, abc, eleven)"
-            )));
-        }
+        super::registry::Registry::discover(path)?.check(backend)?;
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
@@ -195,6 +192,16 @@ impl UiConfig {
                     .map_err(|e| with_path(path, invalid(e)))?;
                 settings.validate().map_err(|e| with_path(path, e))?;
                 Ok(BackendConfig::Eleven(settings))
+            }
+            name if name.starts_with("wasm:") => {
+                let plugin = super::registry::Registry::discover(path)?.plugin(name)?;
+                let raw = config
+                    .backends
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| toml::Value::Table(Default::default()));
+                let settings = plugin.settings(&serde_json::to_value(raw).map_err(invalid)?)?;
+                Ok(BackendConfig::Wasm { plugin, settings })
             }
             name => Err(with_path(
                 path,

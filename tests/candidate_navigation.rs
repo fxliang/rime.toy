@@ -1,4 +1,4 @@
-#![cfg(feature = "librime")]
+#![cfg(all(feature = "librime", feature = "ui-runtime"))]
 
 use rime_toy::host::controller::AppHost;
 use rime_toy::protocol::key::{KeyAction, KeyEvent, Modifiers};

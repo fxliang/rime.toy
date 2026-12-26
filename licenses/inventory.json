@@ -30,6 +30,13 @@
       "checksum": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
     },
     {
+      "name": "bumpalo",
+      "version": "3.20.4",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/fitzgen/bumpalo",
+      "checksum": "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
+    },
+    {
       "name": "bytes",
       "version": "1.12.2",
       "license": "MIT",
@@ -79,11 +86,25 @@
       "checksum": "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
     },
     {
+      "name": "foldhash",
+      "version": "0.1.5",
+      "license": "Zlib",
+      "repository": "https://github.com/orlp/foldhash",
+      "checksum": "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
+    },
+    {
       "name": "glob",
       "version": "0.3.4",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/rust-lang/glob",
       "checksum": "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+    },
+    {
+      "name": "hashbrown",
+      "version": "0.15.5",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/rust-lang/hashbrown",
+      "checksum": "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
     },
     {
       "name": "hashbrown",
@@ -135,6 +156,13 @@
       "checksum": "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
     },
     {
+      "name": "leb128fmt",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/bluk/leb128fmt",
+      "checksum": "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
+    },
+    {
       "name": "libc",
       "version": "0.2.192",
       "license": "MIT OR Apache-2.0",
@@ -147,6 +175,13 @@
       "license": "ISC",
       "repository": "https://github.com/nagisa/rust_libloading/",
       "checksum": "d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55"
+    },
+    {
+      "name": "libm",
+      "version": "0.2.16",
+      "license": "MIT",
+      "repository": "https://github.com/rust-lang/compiler-builtins",
+      "checksum": "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
     },
     {
       "name": "librime-sys",
@@ -275,6 +310,13 @@
       "checksum": "fdb5bc1ae2baa591800df16c9ca78619bf65c0488b41b96ccec5d11220d8c154"
     },
     {
+      "name": "semver",
+      "version": "1.0.28",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/dtolnay/semver",
+      "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+    },
+    {
       "name": "serde",
       "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
@@ -315,6 +357,20 @@
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/comex/rust-shlex",
       "checksum": "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64"
+    },
+    {
+      "name": "spin",
+      "version": "0.9.9",
+      "license": "MIT",
+      "repository": "https://github.com/mvdnes/spin-rs.git",
+      "checksum": "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
+    },
+    {
+      "name": "string-interner",
+      "version": "0.19.0",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/robbepop/string-interner",
+      "checksum": "23de088478b31c349c9ba67816fa55d9355232d63c3afea8bf513e31f0f1d2c0"
     },
     {
       "name": "syn",
@@ -364,6 +420,76 @@
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "repository": "https://github.com/dtolnay/unicode-ident",
       "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+    },
+    {
+      "name": "unicode-width",
+      "version": "0.2.3",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/unicode-rs/unicode-width",
+      "checksum": "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+    },
+    {
+      "name": "wasm-encoder",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasm-encoder",
+      "checksum": "574848c680febb315739f766586b322da8ef271572c495ff5504c780d5de40ad"
+    },
+    {
+      "name": "wasmi",
+      "version": "2.0.6",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/wasmi-labs/wasmi",
+      "checksum": "f3f534336d3e3b8dbb46536709482591cfecfc1efa060424242c2a7b0ad1a5ce"
+    },
+    {
+      "name": "wasmi_collections",
+      "version": "2.0.6",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/wasmi-labs/wasmi",
+      "checksum": "8b07dc3cdaeec8e0502b5fb00e92dbf1db10ee8c5324972b7045e68f896289f3"
+    },
+    {
+      "name": "wasmi_core",
+      "version": "2.0.6",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/wasmi-labs/wasmi",
+      "checksum": "330754f7444461731da70bfb6f675be079745f1489effa33050907dda71a0a4e"
+    },
+    {
+      "name": "wasmi_ir",
+      "version": "2.0.6",
+      "license": "MIT/Apache-2.0",
+      "repository": "https://github.com/wasmi-labs/wasmi",
+      "checksum": "1087dd09108e51ea829e584f80443c1c424b811898eda4a832c660294051a3b0"
+    },
+    {
+      "name": "wasmparser",
+      "version": "0.228.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser",
+      "checksum": "4abf1132c1fdf747d56bbc1bb52152400c70f336870f968b85e89ea422198ae3"
+    },
+    {
+      "name": "wasmparser",
+      "version": "0.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser",
+      "checksum": "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+    },
+    {
+      "name": "wast",
+      "version": "264.0.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wast",
+      "checksum": "398d8ec24feb170a7225c6111ed41b3a25ed592c1fdd12671669036570352ef5"
+    },
+    {
+      "name": "wat",
+      "version": "1.264.0",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "repository": "https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wat",
+      "checksum": "503b6b35edf5f4dd672a2a3104a377744f340d65d10d4214546fe6892f956f93"
     },
     {
       "name": "which",
@@ -591,9 +717,9 @@
     }
   ],
   "inputs": {
-    "Cargo.lock": "59026b90a6fb938c0c779bf4d66a0472bd18201dd9921542183582f87e1a27f7",
+    "Cargo.lock": "8bc1fe6d87bd334b61c3d969a036d3e52506b43276779eb577d06daf0e95dda7",
     "scripts/librime-assets.json": "004fe696edfd98e96b491f564b6445fe9083f10d87d6f12daf11fdade6cd9570",
-    "licenses/sources.json": "4d0ae0049abdd18073390cbd638c2d9664099110e836914ace5b322904921b79",
+    "licenses/sources.json": "eee19598102792af978a09a411112cc57293bc734c6a14251a0635d5f329cd82",
     "shared/bopomofo.schema.yaml": "b98e3fbd6f63a3c8a2aeb5a81727a22f7b25c869c0e8b328af2565a8cae7c4f7",
     "shared/bopomofo_express.schema.yaml": "7c19d1bd857acdd7b8df0a6d8c6bc129e3f3280831e39bd35a3cb8ada10734e3",
     "shared/bopomofo_tw.schema.yaml": "ef570ad2ea771b34edebd7cd71f66a460651b858edb9160b4c195d8ef5876fdd",
@@ -649,11 +775,13 @@
     "shared/zhuyin.yaml": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be"
   },
   "files": {
-    "THIRD-PARTY-NOTICES.md": "34b5d9c765b246be0c2f05dbf62b967b6870e809ab9f1b1db15cf1685b597faa",
-    "licenses/rust.md": "c0f023fda93011bf6ffcc82f83f5de96fd39a1dcae033c82f3d5a81516fdbc96",
-    "licenses/rust.txt": "9c3f9db202749fc12080979fb4e1908bc2b68f9da1dfcda9f3f94df7e45fec06",
-    "licenses/upstream.json": "d9264a550565c23db0ec95010ecefc436311f3f6ddac1aced0e8c72fb452f29e",
+    "THIRD-PARTY-NOTICES.md": "b5020dedd2524d4b137a0a7fbcd5a569c13747e0d4fd3cab2ba13d3f44715ef5",
+    "licenses/rust.md": "6e208942d3dc9638e561a8157d57b47f0f238f9799a46b59bcba76fe493748a9",
+    "licenses/rust.txt": "ce68ece116fc1dbd59f9ba57254276a0739ae52d34c1d0655091b3685f23493e",
+    "licenses/upstream.json": "eebffe8aef69ae31515fdac3d7e483850492da3947c897314229f76322ea502c",
     "licenses/weasel-rs.txt": "9bf6d304ec950f26d864b3ccb184feea57247a796db35c707f4c7488cf84ed08",
+    "licenses/wasmparser/MIT.txt": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "licenses/wasmi/MIT.txt": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
     "licenses/native/librime.txt": "f67d27a6d2d586fcfed4b4c886a83747095396a39b6641e18e855086be2ec400",
     "licenses/native/leveldb.txt": "ccc19f1da0798ed666609b65a5b44dd8b3abe6fc08b9c0592eb76e82e174db19",
     "licenses/native/leveldb-authors.txt": "75cccce858c06397a2736b5018b304a6fe50fce7148c7ea7fd532dd255d264b9",

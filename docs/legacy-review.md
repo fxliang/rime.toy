@@ -49,7 +49,7 @@
 - [最小复现源码](legacy-review-probe.rs) 保留在 docs，避免给正常测试集引入预期失败项。复制到 `tests/legacy_audit_probe.rs` 后执行：
 
   ```powershell
-  cargo.exe test --no-default-features --test legacy_audit_probe --quiet -- --test-threads=1
+  cargo.exe test --no-default-features --features ui-runtime --test legacy_audit_probe --quiet -- --test-threads=1
   ```
 
 - 实际运行五项，全部按预期暴露当前缺陷：快速释放、dirty 时 Cancel、新编码保留旧按压、编码区滚轮、重复 HWND 的 DComp target。DComp 复现同时验证释放旧 target 后可重新创建；没有模拟真实显卡掉线。

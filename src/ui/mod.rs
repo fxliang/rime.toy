@@ -1,14 +1,24 @@
 //! Backend-neutral Rime model and interfaces for interchangeable candidate UIs.
 
+#[cfg(feature = "ui-runtime")]
 pub mod backends;
+#[cfg(feature = "ui-runtime")]
 pub mod config;
 mod controller;
+#[cfg(feature = "ui-runtime")]
+pub mod registry;
 pub mod render;
+#[cfg(feature = "ui-runtime")]
 pub mod renderers;
+#[cfg(feature = "ui-runtime")]
 pub mod requirements;
 mod session;
+#[cfg(feature = "ui-runtime")]
 pub mod settings;
+#[cfg(feature = "ui-runtime")]
 pub(crate) mod theme;
+#[cfg(feature = "ui-runtime")]
+pub mod wasm;
 
 pub use crate::protocol::view::UiAction;
 pub use controller::UiController;
@@ -22,7 +32,7 @@ use serde::{Deserialize, Serialize};
 pub trait UiBackend {
     type Error;
 
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error>;
     fn repaint(&mut self) -> Result<(), Self::Error> {
         Ok(())

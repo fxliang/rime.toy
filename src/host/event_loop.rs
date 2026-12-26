@@ -124,7 +124,8 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 deployer: Some(deployer),
                 watched_deploy: Default::default(),
                 system_ime: Default::default(),
-                ui_backend: "legacy".into(),
+                ui_backend: String::new(),
+                ui_backends: Vec::new(),
             })
         })
     });
@@ -164,6 +165,14 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     let ui_config_path = root.join("rime.toy.ui.toml");
     RUNTIME.with(|runtime| {
         if let Some(runtime) = runtime.borrow_mut().as_mut() {
+            let _ = runtime
+                .host
+                .send_ui_control(crate::protocol::view::UiControlRequest {
+                    request_id: 2,
+                    action: "list_backends".into(),
+                    backend: String::new(),
+                    payload: None,
+                });
             if let Err(error) =
                 runtime
                     .host
@@ -257,6 +266,22 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                         match runtime.host.try_ui_control_response() {
                             Ok(Some(response)) => {
                                 if response.success {
+                                    if let Some(entries) = response
+                                        .payload
+                                        .as_ref()
+                                        .and_then(|payload| payload.get("entries"))
+                                    {
+                                        match serde_json::from_value::<
+                                            Vec<crate::protocol::view::BackendEntry>,
+                                        >(
+                                            entries.clone()
+                                        ) {
+                                            Ok(entries) => runtime.ui_backends = entries,
+                                            Err(error) => startup::event(format_args!(
+                                                "UI BACKEND LIST ERROR {error}"
+                                            )),
+                                        }
+                                    }
                                     if !response.backend.is_empty() {
                                         runtime.ui_backend = response.backend.clone();
                                     }

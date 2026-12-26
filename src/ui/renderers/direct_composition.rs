@@ -142,6 +142,10 @@ impl DirectCompositionRenderer {
     }
 
     pub fn new() -> windows::core::Result<Self> {
+        crate::ui::requirements::check_renderer(
+            crate::ui::requirements::Renderer::DirectComposition,
+        )
+        .map_err(|error| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error))?;
         let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
         let title: Vec<u16> = "rime.toy candidate panel"
             .encode_utf16()

@@ -453,6 +453,12 @@ mod tests {
     fn native_popup_tree_owns_submenus_and_keeps_command_identity_without_showing_ui() {
         use super::super::tray_menu::{Command, Snapshot};
         let snapshot = Snapshot {
+            backends: vec![crate::protocol::view::BackendEntry {
+                id: "test-plugin".into(),
+                name: "Test plugin".into(),
+                available: true,
+                error: None,
+            }],
             enabled: true,
             busy: false,
             debug: true,

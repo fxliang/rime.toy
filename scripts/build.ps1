@@ -1,4 +1,4 @@
-param([switch]$Release, [string]$Target)
+param([switch]$Release, [string]$Target, [switch]$UseExistingWasm)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -19,12 +19,13 @@ try {
     if ($Release) { $Arguments += "--release"; $Profile = "release" }
     & $Cargo.Source @Arguments
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    $UiArguments = @("build", "--locked", "--no-default-features", "--bin", "rime-toy-ui") + $TargetArgs
+    $UiArguments = @("build", "--locked", "--no-default-features", "--features", "ui-runtime", "--bin", "rime-toy-ui") + $TargetArgs
     if ($Release) { $UiArguments += "--release" }
     & $Cargo.Source @UiArguments
     if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
 
     $Output = Join-Path $Root "target\$($Settings.Target)\$Profile"
+    & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release:$Release -UseExisting:$UseExistingWasm -Output $Output
     Copy-Item (Join-Path $Output "rime-toy.exe") (Join-Path $Output "rime.toy.exe") -Force
     Copy-Item (Join-Path $Output "rime-toy-ui.exe") (Join-Path $Output "rime.toy.ui.exe") -Force
     foreach ($Directory in @("bin", "lib")) {

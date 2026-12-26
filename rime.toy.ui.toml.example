@@ -2,6 +2,14 @@
 # legacy 表示继承旧 WeaselUI 的配置和呈现语义，不表示已弃用。
 backend = "legacy"
 
+# WASM 示例：backend = "wasm:example.horizontal" 或 "wasm:example.vertical"。
+# 插件位于 EXE 旁 backend/，托盘可刷新列表。配置和开发接口见 docs/wasm-backends.md。
+# [backends."wasm:example.horizontal"]
+# font_face = "Microsoft YaHei UI"
+# font_point = 14
+# max_width = 800
+# theme = "system"
+
 # 改为 backend = "eleven" 可选择 Windows 11 风格 XAML Island 候选窗。
 # 最低 Windows 10 1903 (build 18362)，不要求 Windows 11。
 # 自动尝试系统亚克力背景，不可用时回退不透明纯色；不提高其他 backend 的系统要求。

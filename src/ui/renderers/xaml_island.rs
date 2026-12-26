@@ -77,7 +77,8 @@ pub(crate) struct XamlIslandRenderer {
 
 impl XamlIslandRenderer {
     pub(crate) fn new(thread: u32, theme: u32, repaint: u32) -> Result<Self> {
-        crate::ui::requirements::check("eleven").map_err(|e| Error::new(E_FAIL, e))?;
+        crate::ui::requirements::check_renderer(crate::ui::requirements::Renderer::XamlIsland)
+            .map_err(|e| Error::new(E_FAIL, e))?;
         let window = Window(unsafe {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,

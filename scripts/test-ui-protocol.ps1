@@ -1,5 +1,6 @@
 param(
-    [string[]]$Targets = @("x86_64-pc-windows-msvc", "i686-pc-windows-msvc")
+    [string[]]$Targets = @("x86_64-pc-windows-msvc", "i686-pc-windows-msvc"),
+    [switch]$UseExistingWasm
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,9 +11,10 @@ Push-Location $Root
 try {
     $Fixtures = @{}
     foreach ($Target in $Targets) {
-        & cargo.exe build --locked --release --no-default-features --bin rime-toy-ui --target $Target
+        & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release -UseExisting:$UseExistingWasm -Output (Join-Path $Root "target\$Target\release")
+        & cargo.exe build --locked --release --no-default-features --features ui-runtime --bin rime-toy-ui --target $Target
         if ($LASTEXITCODE -ne 0) { throw "UI build failed: $Target" }
-        $Messages = & cargo.exe test --locked --no-default-features --lib --target $Target --no-run --message-format=json
+        $Messages = & cargo.exe test --locked --no-default-features --features ui-runtime --lib --target $Target --no-run --message-format=json
         if ($LASTEXITCODE -ne 0) { throw "Protocol fixture build failed: $Target" }
         $Artifacts = @($Messages | ForEach-Object {
             $Entry = $_ | ConvertFrom-Json

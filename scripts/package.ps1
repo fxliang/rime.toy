@@ -47,6 +47,8 @@ try {
     foreach ($Directory in @("shared", "docs", "licenses")) {
         Copy-Item (Join-Path $Root $Directory) $Stage -Recurse
     }
+    # Package known generated examples, not arbitrary files in a running plugin directory.
+    & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release -UseExisting -Output $Stage
     # Rust's standard library has its own bundled dependency notices. Use the
     # actual build toolchain's document, rather than a snapshot of another release.
     $Sysroot = & rustc.exe --print sysroot

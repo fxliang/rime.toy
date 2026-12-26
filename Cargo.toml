@@ -6,6 +6,11 @@ default-run = "rime-toy"
 description = "Experimental Rust Rime input method with a pluggable UI renderer"
 license = "GPL-3.0-only"
 
+[workspace]
+members = ["crates/ui-wasm-sdk", "examples/wasm-backends/horizontal", "examples/wasm-backends/vertical"]
+default-members = ["."]
+resolver = "3"
+
 [lib]
 name = "rime_toy"
 path = "src/lib.rs"
@@ -18,10 +23,12 @@ required-features = ["librime"]
 [[bin]]
 name = "rime-toy-ui"
 path = "src/candidate/main.rs"
+required-features = ["ui-runtime"]
 
 [features]
 default = ["librime"]
 librime = ["dep:librime-sys"]
+ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl"]
 # Inactive placeholder for exploration; no Rune adapter or adoption plan is defined.
 rune-ui = []
 
@@ -32,10 +39,11 @@ prost-types = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk", optional = true }
 
 [build-dependencies]
-windows-bindgen = "0.101"
-windows-rdl = "0.101"
+windows-bindgen = { version = "0.101", optional = true }
+windows-rdl = { version = "0.101", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-numerics = "0.101"
@@ -44,6 +52,7 @@ windows-collections = "0.101"
 windows-reference = "0.101"
 windows-time = "0.101"
 librime-sys = { version = "0.5", optional = true }
+wasmi = { version = "2.0.6", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -86,4 +95,5 @@ windows = { version = "0.101", features = [
 [target.'cfg(windows)'.dev-dependencies]
 # Required by the DirectWrite glyph-source test renderer's implement macro.
 windows-core = "0.101"
+wat = "1"
 

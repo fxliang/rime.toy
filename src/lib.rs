@@ -2,11 +2,12 @@
 //!
 //! Input-engine state crosses a backend-neutral UI interface. Backends own
 //! style, layout, hit testing and scene construction; the UI shell owns the
-//! renderer. Rune/WASM are possible avenues, with no committed direction.
+//! renderer. Concrete native and WASM UI implementations require `ui-runtime`.
 
 #[cfg(not(windows))]
 compile_error!("rime.toy is a Windows-only application");
 
+#[cfg(feature = "ui-runtime")]
 pub mod candidate;
 mod dpi;
 pub mod host;

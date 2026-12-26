@@ -14,6 +14,13 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
+fn wasm_error(error: Box<dyn std::error::Error>) -> windows::core::Error {
+    windows::core::Error::new(
+        windows::core::HRESULT(0x80004005u32 as i32),
+        error.to_string(),
+    )
+}
+
 pub(super) enum Backend {
     Legacy {
         view: LegacyBackend<WindowsLegacyServices>,
@@ -31,6 +38,11 @@ pub(super) enum Backend {
         view: ElevenBackend,
         renderer: Rc<RefCell<XamlIslandRenderer>>,
     },
+    Wasm {
+        view: crate::ui::wasm::WasmBackend,
+        renderer: Rc<RefCell<HwndDirect2DRenderer>>,
+        scale: f32,
+    },
 }
 
 impl Backend {
@@ -39,9 +51,33 @@ impl Backend {
     }
 
     fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
-        crate::ui::requirements::check(config.name())?;
+        if !matches!(&config, BackendConfig::Wasm { .. }) {
+            crate::ui::requirements::check(config.name())?;
+        }
         let thread = unsafe { GetCurrentThreadId() };
         match config {
+            BackendConfig::Wasm { plugin, settings } => {
+                let renderer = Rc::new(RefCell::new(HwndDirect2DRenderer::new(
+                    "Microsoft YaHei UI",
+                    14.0,
+                    thread,
+                    WM_THEME,
+                    WM_REPAINT,
+                )?));
+                let weak = Rc::downgrade(&renderer);
+                let measure = Rc::new(move |request: &crate::ui::render::TextMeasure| {
+                    let renderer = weak.upgrade().ok_or("WASM renderer unavailable")?;
+                    let renderer = renderer.try_borrow().map_err(|_| "WASM renderer is busy")?;
+                    renderer.measure_text(request).map_err(|e| e.to_string())
+                });
+                let mut view = crate::ui::wasm::WasmBackend::new(plugin, settings, measure)?;
+                view.dark = crate::ui::theme::apps_use_dark_mode();
+                Ok(Self::Wasm {
+                    view,
+                    renderer,
+                    scale: 1.0,
+                })
+            }
             BackendConfig::Legacy(config) => {
                 let renderer = Rc::new(RefCell::new(DirectCompositionRenderer::new()?));
                 let services = WindowsLegacyServices::from_renderer(Rc::clone(&renderer));
@@ -86,9 +122,20 @@ impl Backend {
         }
     }
 
+    #[cfg(test)]
     pub fn reload_config(&mut self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        self.reload_with_model(path, None)
+    }
+
+    pub fn reload_with_model(
+        &mut self,
+        path: &Path,
+        model: Option<&UiModel>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let config = UiConfig::load_backend(path, true)?;
-        crate::ui::requirements::check(config.name())?;
+        if !matches!(&config, BackendConfig::Wasm { .. }) {
+            crate::ui::requirements::check(config.name())?;
+        }
         match (&mut *self, config) {
             (Self::Legacy { view, .. }, BackendConfig::Legacy(config)) => {
                 view.set_config(config)?
@@ -109,31 +156,45 @@ impl Backend {
                 view.configure(settings)?;
             }
             (_, config) => {
-                let replacement = Self::create(config)?;
+                let mut replacement = Self::create(config)?;
+                if let Some(model) = model {
+                    replacement.update(model)?;
+                }
                 *self = replacement;
             }
         }
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn control(&mut self, request: UiControlRequest, path: &Path) -> UiControlResponse {
+        self.control_with_model(request, path, None)
+    }
+
+    pub fn control_with_model(
+        &mut self,
+        request: UiControlRequest,
+        path: &Path,
+        model: Option<&UiModel>,
+    ) -> UiControlResponse {
         let result = (|| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             match request.action.as_str() {
-                "list_backends" => Ok(serde_json::to_vec(&serde_json::json!({
-                    "backends": crate::ui::requirements::BACKENDS,
-                    "requirements": crate::ui::requirements::backend_requirement_list(),
-                }))?),
+                "list_backends" | "refresh_backends" => {
+                    let registry = crate::ui::registry::Registry::discover(path)?;
+                    Ok(serde_json::to_vec(&serde_json::json!({
+                        "backends": registry.entries.iter().map(|entry| &entry.id).collect::<Vec<_>>(),
+                        "entries": registry.entries,
+                        "requirements": crate::ui::requirements::backend_requirement_list(),
+                    }))?)
+                }
                 "get_active_backend" => Ok(serde_json::to_vec(
                     &serde_json::json!({ "backend": self.name() }),
                 )?),
                 "set_active_backend" => {
-                    if !crate::ui::requirements::BACKENDS.contains(&request.backend.as_str()) {
-                        return Err(format!("unsupported UI backend: {}", request.backend).into());
-                    }
-                    crate::ui::requirements::check(&request.backend)?;
+                    crate::ui::registry::Registry::discover(path)?.check(&request.backend)?;
                     let old = std::fs::read_to_string(path).unwrap_or_default();
                     crate::ui::config::UiConfig::save_backend_selection(path, &request.backend)?;
-                    if let Err(error) = self.reload_config(path) {
+                    if let Err(error) = self.reload_with_model(path, model) {
                         if old.is_empty() {
                             let _ = std::fs::remove_file(path);
                         } else {
@@ -144,8 +205,14 @@ impl Backend {
                     Ok(Vec::new())
                 }
                 "get_settings_schema" => {
-                    let schema = crate::ui::settings::schema(&request.backend)
-                        .ok_or_else(|| format!("unsupported UI backend: {}", request.backend))?;
+                    let schema = if request.backend.starts_with("wasm:") {
+                        crate::ui::registry::Registry::discover(path)?
+                            .plugin(&request.backend)?
+                            .schema()
+                    } else {
+                        crate::ui::settings::schema(&request.backend)
+                            .ok_or_else(|| format!("unsupported UI backend: {}", request.backend))?
+                    };
                     Ok(serde_json::to_vec(&schema)?)
                 }
                 "get_settings" => Ok(serde_json::to_vec(
@@ -161,7 +228,7 @@ impl Backend {
                         &request.backend,
                         &patch,
                     )?;
-                    if let Err(error) = self.reload_config(path) {
+                    if let Err(error) = self.reload_with_model(path, model) {
                         if old.is_empty() {
                             let _ = std::fs::remove_file(path);
                         } else {
@@ -216,18 +283,23 @@ impl Backend {
             Self::Win10 { view, .. } => view.set_dark_mode(dark),
             Self::Abc { .. } => false,
             Self::Eleven { view, .. } => view.set_dark_mode(dark),
+            Self::Wasm { view, .. } => {
+                let changed = view.dark != dark;
+                view.dark = dark;
+                changed
+            }
         }
     }
     pub fn capture_target(&self, x: i32, y: i32) -> Option<Rect> {
         match self {
             Self::Legacy { view, .. } => view.capture_target(x, y),
-            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => None,
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => None,
         }
     }
     pub fn presentation_id(&self) -> u64 {
         match self {
             Self::Legacy { view, .. } => view.presentation_id(),
-            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => 0,
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => 0,
         }
     }
     pub fn window_origin(&self) -> (f32, f32) {
@@ -236,12 +308,16 @@ impl Backend {
             Self::Win10 { view, .. } => view.window_origin(),
             Self::Abc { view, .. } => view.window_origin(),
             Self::Eleven { view, .. } => view.window_origin(),
+            Self::Wasm { renderer, .. } => {
+                let (x, y) = renderer.borrow().window_origin();
+                (x as f32, y as f32)
+            }
         }
     }
     pub fn capture_to_clipboard(&self, rect: Rect) -> windows::core::Result<()> {
         match self {
             Self::Legacy { renderer, .. } => renderer.borrow().capture_to_clipboard(rect),
-            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => {
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => {
                 Err(windows::core::Error::from_hresult(E_NOTIMPL))
             }
         }
@@ -281,16 +357,40 @@ where
 
 impl UiBackend for Backend {
     type Error = windows::core::Error;
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         match self {
             Self::Legacy { view, .. } => view.name(),
             Self::Win10 { view, .. } => view.name(),
             Self::Abc { view, .. } => view.name(),
             Self::Eleven { view, .. } => view.name(),
+            Self::Wasm { view, .. } => view.name(),
         }
     }
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
         match self {
+            Self::Wasm {
+                view,
+                renderer,
+                scale,
+            } => {
+                let (dpi_scale, work) = renderer
+                    .borrow()
+                    .environment(model.input_position.unwrap_or_default())?;
+                *scale = dpi_scale;
+                view.environment(
+                    (work.right - work.left) as f32 / dpi_scale,
+                    (work.bottom - work.top) as f32 / dpi_scale,
+                    view.dark,
+                );
+                if let Err(error) = view.update(model) {
+                    for id in SurfaceId::ALL {
+                        renderer.borrow_mut().hide_surface(id);
+                    }
+                    return Err(wasm_error(error));
+                }
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)
+            }
             Self::Eleven { view, renderer } => {
                 view.update(model)?;
                 // Scene construction can query renderer-backed environment
@@ -320,6 +420,10 @@ impl UiBackend for Backend {
     }
     fn repaint(&mut self) -> Result<(), Self::Error> {
         match self {
+            Self::Wasm { view, renderer, .. } => {
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)
+            }
             Self::Eleven { view, renderer } => {
                 view.repaint()?;
                 let surfaces = view.render_surfaces();
@@ -351,10 +455,28 @@ impl UiBackend for Backend {
             Self::Win10 { view, .. } => view.navigation_map(),
             Self::Abc { view, .. } => view.navigation_map(),
             Self::Eleven { view, .. } => view.navigation_map(),
+            Self::Wasm { view, .. } => view.navigation_map(),
         }
     }
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
         match self {
+            Self::Wasm {
+                view,
+                renderer,
+                scale,
+            } => {
+                let origin = renderer.borrow().window_origin();
+                match view.pointer(event, origin, *scale) {
+                    Ok(action) => action,
+                    Err(error) => {
+                        crate::startup::event(format_args!("WASM POINTER ERROR {error}"));
+                        for id in SurfaceId::ALL {
+                            renderer.borrow_mut().hide_surface(id);
+                        }
+                        None
+                    }
+                }
+            }
             Self::Legacy { view, .. } => view.handle_pointer(event),
             Self::Win10 { view, .. } => view.handle_pointer(event),
             Self::Abc { view, .. } => view.handle_pointer(event),
@@ -367,6 +489,7 @@ impl UiBackend for Backend {
             Self::Win10 { view, .. } => view.take_repaint_request(),
             Self::Abc { view, .. } => view.take_repaint_request(),
             Self::Eleven { view, .. } => view.take_repaint_request(),
+            Self::Wasm { view, .. } => view.take_repaint_request(),
         }
     }
     fn render_scene(&self) -> Option<RenderScene> {
@@ -374,6 +497,7 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.render_scene(),
             Self::Win10 { view, .. } => Some(view.render_scene()),
             Self::Eleven { view, .. } => UiBackend::render_scene(view),
+            Self::Wasm { view, .. } => view.render_scene(),
             Self::Abc { .. } => self.render_surfaces().into_iter().next().map(|s| s.scene),
         }
     }
@@ -382,6 +506,7 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.render_presentation(),
             Self::Win10 { view, .. } => view.render_presentation(),
             Self::Eleven { view, .. } => view.render_presentation(),
+            Self::Wasm { view, .. } => view.render_presentation(),
             Self::Abc { .. } => self
                 .render_surfaces()
                 .into_iter()
@@ -395,6 +520,7 @@ impl UiBackend for Backend {
             Self::Win10 { view, .. } => view.render_surfaces(),
             Self::Abc { view, .. } => view.render_surfaces(),
             Self::Eleven { view, .. } => view.render_surfaces(),
+            Self::Wasm { view, .. } => view.render_surfaces(),
         }
     }
 }
@@ -402,6 +528,233 @@ impl UiBackend for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires compiled Rust examples; run scripts/test-wasm.ps1"]
+    fn wasm_plugins_switch_render_click_reload_and_reject_faulty_modules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _com = Com;
+        let mut msg = MSG::default();
+        unsafe {
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        }
+        let fixture = crate::ui::registry::Fixture::new();
+        let source = std::path::PathBuf::from(
+            std::env::var_os("RIME_TEST_WASM_DIR").ok_or("RIME_TEST_WASM_DIR")?,
+        );
+        for name in ["horizontal", "vertical"] {
+            let package = source.join(format!("example.{name}"));
+            fixture.package(
+                name,
+                &std::fs::read_to_string(package.join("backend.toml"))?,
+                &std::fs::read(package.join("ui.wasm"))?,
+            );
+        }
+        fixture.package(
+            "thirdparty",
+            &include_str!("../../examples/wasm-backends/horizontal/backend.toml")
+                .replace("example.horizontal", "thirdparty.custom"),
+            &std::fs::read(source.join("example.horizontal/ui.wasm"))?,
+        );
+        let config = fixture.config();
+        std::fs::write(&config, "backend='win10'")?;
+        let mut backend = Backend::load(&config)?;
+        let mut model = UiModel {
+            revision: 7,
+            input_position: Some(Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 1.0,
+                height: 20.0,
+            }),
+            ..Default::default()
+        };
+        model.context.preedit = crate::protocol::model::Text::new("ni");
+        model.context.candidates = ["你好", "你", "拟"]
+            .into_iter()
+            .map(|text| crate::protocol::model::Candidate {
+                text: text.into(),
+                comment: "test".into(),
+                ..Default::default()
+            })
+            .collect();
+        model.context.total_pages = 2;
+        let control = |backend: &mut Backend, action: &str, id: &str, payload| {
+            backend.control_with_model(
+                UiControlRequest {
+                    request_id: 1,
+                    action: action.into(),
+                    backend: id.into(),
+                    payload,
+                },
+                &config,
+                Some(&model),
+            )
+        };
+        for id in [
+            "wasm:thirdparty.custom",
+            "wasm:example.horizontal",
+            "wasm:example.vertical",
+            "wasm:example.horizontal",
+        ] {
+            let response = control(&mut backend, "set_active_backend", id, None);
+            assert!(response.success, "{:?}", response.error);
+            assert_eq!(backend.name(), id);
+            let Backend::Wasm { renderer, .. } = &backend else {
+                panic!("expected WASM");
+            };
+            renderer.borrow_mut().set_suppress_show(true);
+            backend.update(&model)?;
+            backend.repaint()?;
+            let scene = backend.render_scene().unwrap();
+            assert!(scene.nodes.iter().any(|n| matches!(n, crate::ui::render::SceneNode::Text { text, .. } if text.contains("你好"))));
+            assert!(scene.hit_regions.len() >= 4);
+            if id == "wasm:example.vertical" {
+                let compact_width = scene.size.width;
+                assert!(compact_width < 480.0);
+                assert!(
+                    scene
+                        .hit_regions
+                        .iter()
+                        .all(|hit| hit.rect.width == compact_width)
+                );
+                let mut longer = model.clone();
+                longer.context.candidates[0].comment = "很长的候选注释".repeat(30);
+                backend.update(&longer)?;
+                let expanded_width = backend.render_scene().unwrap().size.width;
+                assert!(expanded_width > compact_width);
+                assert!(expanded_width <= 480.0);
+                backend.update(&model)?;
+                assert_eq!(backend.render_scene().unwrap().size.width, compact_width);
+            }
+            let Backend::Wasm {
+                renderer, scale, ..
+            } = &backend
+            else {
+                unreachable!()
+            };
+            let origin = renderer.borrow().window_origin();
+            let scale = *scale;
+            let click = |rect: Rect| {
+                (
+                    origin.0 + ((rect.x + rect.width / 2.0) * scale) as i32,
+                    origin.1 + ((rect.y + rect.height / 2.0) * scale) as i32,
+                )
+            };
+            let (x, y) = click(scene.hit_regions[0].rect);
+            let _ = backend.take_repaint_request();
+            for _ in 0..10 {
+                assert_eq!(backend.handle_pointer(PointerEvent::Move { x, y }), None);
+                assert!(
+                    !backend.take_repaint_request(),
+                    "unchanged move requested paint: {id}"
+                );
+            }
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftPress { x, y }),
+                None
+            );
+            assert!(backend.take_repaint_request());
+            backend.handle_pointer(PointerEvent::LeftPress { x, y });
+            assert!(!backend.take_repaint_request());
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftRelease { x, y }),
+                Some(UiAction::SelectCandidate(0))
+            );
+            assert!(backend.take_repaint_request());
+            backend.handle_pointer(PointerEvent::LeftPress { x, y });
+            backend.handle_pointer(PointerEvent::Leave);
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftRelease { x, y }),
+                None
+            );
+            backend.handle_pointer(PointerEvent::LeftPress { x, y });
+            backend.handle_pointer(PointerEvent::Move { x: -1000, y: -1000 });
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftRelease { x, y }),
+                None
+            );
+            backend.handle_pointer(PointerEvent::LeftPress { x, y });
+            let mut newer = model.clone();
+            newer.revision += 1;
+            backend.update(&newer)?;
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftRelease { x, y }),
+                None
+            );
+            let mut last_page = newer;
+            last_page.context.page = 1;
+            backend.update(&last_page)?;
+            let _ = backend.take_repaint_request();
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::Wheel { x, y, delta: -120 }),
+                None
+            );
+            assert!(!backend.take_repaint_request());
+            backend.update(&model)?;
+            let (x, y) = click(scene.hit_regions.last().unwrap().rect);
+            backend.handle_pointer(PointerEvent::LeftPress { x, y });
+            assert_eq!(
+                backend.handle_pointer(PointerEvent::LeftRelease { x, y }),
+                Some(UiAction::ScrollCandidates { down: true })
+            );
+            let response = control(
+                &mut backend,
+                "apply_settings",
+                id,
+                Some(serde_json::json!({"font_point": 18})),
+            );
+            assert!(response.success, "{:?}", response.error);
+            let old = std::fs::read_to_string(&config)?;
+            assert!(
+                !control(
+                    &mut backend,
+                    "apply_settings",
+                    id,
+                    Some(serde_json::json!({"unknown": 1}))
+                )
+                .success
+            );
+            assert_eq!(std::fs::read_to_string(&config)?, old);
+        }
+        let manifest = include_str!("../../examples/wasm-backends/horizontal/backend.toml")
+            .replace("example.horizontal", "broken");
+        let directory = fixture.package("broken", &manifest, b"invalid module");
+        for bytes in [
+            b"invalid module".to_vec(),
+            wat::parse_str(
+                r#"(module
+            (memory (export "memory") 1)
+            (func (export "ui_abi_version") (result i32) i32.const 1)
+            (func (export "ui_alloc") (param i32) (result i32) i32.const 1024)
+            (func (export "ui_dealloc") (param i32 i32))
+            (func (export "ui_call") (param i32 i32) (result i64) (loop $l br $l) i64.const 0)
+        )"#,
+            )?,
+        ] {
+            std::fs::write(directory.join("ui.wasm"), bytes)?;
+            let old = std::fs::read_to_string(&config)?;
+            let response = control(&mut backend, "set_active_backend", "wasm:broken", None);
+            assert!(!response.success);
+            assert_eq!(backend.name(), "wasm:example.horizontal");
+            assert_eq!(std::fs::read_to_string(&config)?, old);
+            backend.update(&model)?;
+        }
+        assert!(control(&mut backend, "set_active_backend", "win10", None).success);
+        backend.update(&UiModel::default())?;
+        Ok(())
+    }
 
     #[test]
     fn reload_switches_native_backends_and_retains_previous_on_config_or_resource_failure()

@@ -134,6 +134,8 @@ impl HwndDirect2DRenderer {
         theme: u32,
         repaint: u32,
     ) -> windows::core::Result<Self> {
+        crate::ui::requirements::check_renderer(crate::ui::requirements::Renderer::HwndDirect2D)
+            .map_err(|error| windows::core::Error::new(E_FAIL, error))?;
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;

@@ -140,13 +140,27 @@ def main():
             }
             if metadata.get("license-file"):
                 filenames.add(f"{identity}/{metadata['license-file']}")
-            if not filenames:
+            root_licenses = {
+                **{(name, "2.0.6"): ("73043945031ca07ab283bcad9d0d45c0c01cb4c7", "wasmi/MIT.txt")
+                   for name in ("wasmi", "wasmi_core", "wasmi_ir", "wasmi_collections")},
+                ("wasmparser", "0.228.0"): ("e66235859a6ec0502bf6f9dcc358953eda4cafcc", "wasmparser/MIT.txt"),
+            }
+            fallback = root_licenses.get((package["name"], package["version"]))
+            if not filenames and fallback:
+                revision, license_path = fallback
+                vcs = json.loads(crate.extractfile(f"{identity}/.cargo_vcs_info.json").read())
+                if vcs["git"]["sha1"] != revision:
+                    raise RuntimeError(f"{identity}: unexpected upstream license revision")
+                # Published workspace crates omit root licenses; select MIT.
+                texts = [("MIT.txt", (LICENSES / license_path).read_text())]
+            elif not filenames:
                 raise RuntimeError(f"{identity}: no license text; review manually")
-            texts = [
-                (filename.removeprefix(identity + "/"),
-                 crate.extractfile(filename).read().decode("utf-8"))
-                for filename in sorted(filenames)
-            ]
+            else:
+                texts = [
+                    (filename.removeprefix(identity + "/"),
+                     crate.extractfile(filename).read().decode("utf-8"))
+                    for filename in sorted(filenames)
+                ]
         repository = metadata.get("repository", "")
         inventory.append({
             "name": package["name"], "version": package["version"],

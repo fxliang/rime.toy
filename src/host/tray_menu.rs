@@ -14,7 +14,8 @@ pub(super) enum Command {
     Debug,
     Sync,
     Deploy,
-    Backend(&'static str),
+    Backend(String),
+    RefreshBackends,
     RestartUi,
     RestartHost,
     Quit,
@@ -35,6 +36,7 @@ pub(super) struct Snapshot {
     pub language: String,
     pub position: PositionMode,
     pub backend: String,
+    pub backends: Vec<crate::protocol::view::BackendEntry>,
     pub schema: String,
     pub schemas: Vec<(String, String)>,
     pub options: Vec<OptionSwitch>,
@@ -135,23 +137,36 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
         Item::Submenu(t(["Position", "候选窗位置", "候選窗位置"]), positions),
         Item::Submenu(
             t(["UI backend", "UI 后端", "UI 後端"]),
-            crate::ui::requirements::BACKENDS
-                .into_iter()
+            snapshot
+                .backends
+                .iter()
                 .map(|backend| {
-                    let label = match backend {
-                        "legacy" => ["Legacy", "Legacy（兼容）", "Legacy（相容）"],
-                        "win10" => ["Windows 10", "Windows 10", "Windows 10"],
-                        "abc" => ["ABC", "智能 ABC", "智慧 ABC"],
-                        "eleven" => ["Windows 11", "Windows 11", "Windows 11"],
-                        _ => unreachable!(),
+                    let label = match backend.id.as_str() {
+                        "legacy" => t(["Legacy", "Legacy（兼容）", "Legacy（相容）"]),
+                        "abc" => t(["ABC", "智能 ABC", "智慧 ABC"]),
+                        _ => backend.name.clone(),
+                    };
+                    let label = if let Some(error) = &backend.error {
+                        format!("{label} ({error})")
+                    } else {
+                        label
                     };
                     action(
-                        t(label),
-                        Backend(backend),
-                        snapshot.backend == backend,
-                        true,
+                        label,
+                        Backend(backend.id.clone()),
+                        snapshot.backend == backend.id,
+                        backend.available,
                     )
                 })
+                .chain([
+                    Item::Separator,
+                    action(
+                        t(["Refresh backends", "刷新后端列表", "重新整理後端清單"]),
+                        RefreshBackends,
+                        false,
+                        true,
+                    ),
+                ])
                 .collect(),
         ),
         Item::Separator,
@@ -242,6 +257,14 @@ mod tests {
     use super::*;
     pub(super) fn snapshot() -> Snapshot {
         Snapshot {
+            backends: ["legacy", "win10", "abc", "eleven"]
+                .map(|id| crate::protocol::view::BackendEntry {
+                    id: id.into(),
+                    name: id.into(),
+                    available: true,
+                    error: None,
+                })
+                .into(),
             enabled: true,
             busy: false,
             debug: false,
@@ -300,9 +323,9 @@ mod tests {
             Command::Directory(Directory::User),
             Command::Directory(Directory::Executable),
             Command::Language("en"),
-            Command::Backend("legacy"),
-            Command::Backend("win10"),
-            Command::Backend("abc"),
+            Command::Backend("legacy".into()),
+            Command::Backend("win10".into()),
+            Command::Backend("abc".into()),
         ] {
             assert!(
                 actions.iter().any(|(item, _, _)| **item == command),
@@ -319,7 +342,7 @@ mod tests {
         assert!(
             actions
                 .iter()
-                .any(|(item, checked, _)| **item == Command::Backend("legacy") && *checked)
+                .any(|(item, checked, _)| **item == Command::Backend("legacy".into()) && *checked)
         );
         snapshot.busy = true;
         let menu = items(&snapshot);

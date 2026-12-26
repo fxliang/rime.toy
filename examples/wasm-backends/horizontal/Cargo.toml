@@ -1,0 +1,11 @@
+[package]
+name = "rime-toy-wasm-horizontal"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rime-toy-ui-sdk = { path = "../../../crates/ui-wasm-sdk" }

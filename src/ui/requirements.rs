@@ -1,9 +1,9 @@
-//! Runtime OS requirements declared by each UI backend.
+//! Runtime OS requirements of the renderers selected by UI backends.
 //!
 //! Requirements are checked before a backend creates native windows or
 //! graphics resources, both on startup and when switching the active backend.
 
-/// Supported UI backend identifiers. Keep this order stable for menus and
+/// Built-in UI backend identifiers. Keep this order stable for menus and
 /// control-plane responses.
 pub const BACKENDS: [&str; 4] = ["legacy", "win10", "abc", "eleven"];
 
@@ -25,8 +25,8 @@ impl OsVersion {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BackendRequirement {
-    pub backend: &'static str,
+pub struct Requirement {
+    pub component: &'static str,
     pub minimum: OsVersion,
     /// Human-readable release name corresponding to `minimum`.
     pub release: &'static str,
@@ -34,15 +34,15 @@ pub struct BackendRequirement {
     pub reason: &'static str,
 }
 
-impl BackendRequirement {
+impl Requirement {
     pub fn satisfied_by(self, version: OsVersion) -> bool {
         version >= self.minimum
     }
 
     pub fn describe(self, version: OsVersion) -> String {
         format!(
-            "UI backend {} requires {} (build {}) or later for {}; current Windows version is {}.{}.{} (build {})",
-            self.backend,
+            "{} requires {} (build {}) or later for {}; current Windows version is {}.{}.{} (build {})",
+            self.component,
             self.release,
             self.minimum.build,
             self.reason,
@@ -54,38 +54,58 @@ impl BackendRequirement {
     }
 }
 
-/// Existing backends share the Rust Windows target baseline and DirectWrite 3
-/// private font collections. DPI setup falls back to Per-Monitor V1.
-/// XAML Islands require the Windows 10 1903 desktop hosting APIs.
-pub const REQUIREMENTS: [BackendRequirement; 4] = [
-    BackendRequirement {
-        backend: "legacy",
-        minimum: OsVersion::new(10, 0, 10240),
-        release: "Windows 10 1507",
-        reason: "Rust Windows target baseline, DirectComposition and DirectWrite 3 fonts",
-    },
-    BackendRequirement {
-        backend: "win10",
-        minimum: OsVersion::new(10, 0, 10240),
-        release: "Windows 10 1507",
-        reason: "Rust Windows target baseline and DirectWrite 3 fonts",
-    },
-    BackendRequirement {
-        backend: "abc",
-        minimum: OsVersion::new(10, 0, 10240),
-        release: "Windows 10 1507",
-        reason: "Rust Windows target baseline and DirectWrite 3 fonts",
-    },
-    BackendRequirement {
-        backend: "eleven",
-        minimum: OsVersion::new(10, 0, 18362),
-        release: "Windows 10 1903",
-        reason: "DirectComposition-backed WinRT XAML Island hosting",
-    },
-];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renderer {
+    DirectComposition,
+    HwndDirect2D,
+    XamlIsland,
+}
 
-pub fn requirement(backend: &str) -> Option<BackendRequirement> {
-    REQUIREMENTS.iter().find(|r| r.backend == backend).copied()
+impl Renderer {
+    pub const ALL: [Self; 3] = [
+        Self::DirectComposition,
+        Self::HwndDirect2D,
+        Self::XamlIsland,
+    ];
+
+    /// The native renderer sets the Windows floor, independently of guest IDs.
+    /// DPI setup falls back to Per-Monitor V1.
+    pub const fn requirement(self) -> Requirement {
+        match self {
+            Self::DirectComposition => Requirement {
+                component: "DirectComposition renderer",
+                minimum: OsVersion::new(10, 0, 10240),
+                release: "Windows 10 1507",
+                reason: "Rust Windows target baseline, DirectComposition and DirectWrite 3 fonts",
+            },
+            Self::HwndDirect2D => Requirement {
+                component: "HWND Direct2D renderer",
+                minimum: OsVersion::new(10, 0, 10240),
+                release: "Windows 10 1507",
+                reason: "Rust Windows target baseline and DirectWrite 3 fonts",
+            },
+            Self::XamlIsland => Requirement {
+                component: "XAML Island renderer",
+                minimum: OsVersion::new(10, 0, 18362),
+                release: "Windows 10 1903",
+                reason: "DirectComposition-backed WinRT XAML Island hosting",
+            },
+        }
+    }
+}
+
+pub fn requirement(backend: &str) -> Option<Requirement> {
+    let (id, renderer) = match backend {
+        "legacy" => ("legacy", Renderer::DirectComposition),
+        "win10" => ("win10", Renderer::HwndDirect2D),
+        "abc" => ("abc", Renderer::HwndDirect2D),
+        "eleven" => ("eleven", Renderer::XamlIsland),
+        _ => return None,
+    };
+    Some(Requirement {
+        component: id,
+        ..renderer.requirement()
+    })
 }
 
 pub fn check_at(backend: &str, version: OsVersion) -> Result<(), String> {
@@ -148,13 +168,27 @@ pub fn check(backend: &str) -> Result<(), String> {
     check_at(backend, current())
 }
 
+pub fn check_renderer_at(renderer: Renderer, version: OsVersion) -> Result<(), String> {
+    let requirement = renderer.requirement();
+    if requirement.satisfied_by(version) {
+        Ok(())
+    } else {
+        Err(requirement.describe(version))
+    }
+}
+
+pub fn check_renderer(renderer: Renderer) -> Result<(), String> {
+    check_renderer_at(renderer, current())
+}
+
 #[cfg(windows)]
 pub fn backend_requirement_list() -> serde_json::Value {
     serde_json::json!(
-        REQUIREMENTS
-            .iter()
+        BACKENDS
+            .into_iter()
+            .filter_map(requirement)
             .map(|requirement| serde_json::json!({
-                "backend": requirement.backend,
+                "backend": requirement.component,
                 "minimum_version": format!(
                     "{}.{}.{}",
                     requirement.minimum.major,
@@ -175,7 +209,6 @@ mod tests {
 
     #[test]
     fn every_backend_declares_a_version_requirement_and_reports_unsupported_systems() {
-        assert_eq!(BACKENDS.len(), REQUIREMENTS.len());
         for backend in BACKENDS {
             assert!(requirement(backend).is_some(), "{backend}");
         }
@@ -199,5 +232,21 @@ mod tests {
         assert!(error.contains("18362"));
         assert!(error.contains("17763"));
         assert!(check_at("unknown", old).is_err());
+    }
+
+    #[test]
+    fn renderer_requirements_do_not_depend_on_backend_names() {
+        let old = OsVersion::new(10, 0, 10239);
+        let baseline = OsVersion::new(10, 0, 10240);
+        for renderer in Renderer::ALL {
+            assert!(check_renderer_at(renderer, old).is_err());
+        }
+        assert!(check_renderer_at(Renderer::HwndDirect2D, baseline).is_ok());
+        assert!(check_renderer_at(Renderer::DirectComposition, baseline).is_ok());
+        assert!(check_renderer_at(Renderer::XamlIsland, baseline).is_err());
+        assert!(check_renderer_at(Renderer::XamlIsland, OsVersion::new(10, 0, 18362)).is_ok());
+        let error = check_renderer_at(Renderer::HwndDirect2D, old).unwrap_err();
+        assert!(error.contains("HWND Direct2D renderer"));
+        assert!(!error.contains("win10"));
     }
 }

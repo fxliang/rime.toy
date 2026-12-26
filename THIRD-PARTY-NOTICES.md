@@ -10,6 +10,9 @@
 [完整声明](licenses/rust.txt) 收录 crate 自带的 LICENSE、COPYING、NOTICE 及嵌套数据许可，
 保留版权信息。清单保守包含构建、测试和其他平台依赖，不表示全部进入了二进制。
 `MIT OR Apache-2.0` 等表达式保留上游授权选择，不改写成项目许可证。
+Wasmi 2.0.6 及其 workspace crates、wasmparser 0.228.0 的分发选用 MIT；
+上游 crate 未包含根目录许可，正文另从对应提交收录于
+[Wasmi MIT](licenses/wasmi/MIT.txt) 和 [wasmparser MIT](licenses/wasmparser/MIT.txt)。
 
 打包时另从实际 Rust 工具链复制标准库的 `COPYRIGHT-library.html`，保存为
 `licenses/rust-runtime/COPYRIGHT-library.html`，并记录 `rustc -vV`。

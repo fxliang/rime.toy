@@ -10,6 +10,7 @@ pub struct SettingsSchema {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct SettingsField {
     pub key: String,
     pub title: String,
@@ -18,7 +19,7 @@ pub struct SettingsField {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SettingsFieldKind {
     Boolean {
         default: bool,

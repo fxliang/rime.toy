@@ -2,11 +2,17 @@
 
 本文描述当前 Windows 应用实现。主程序与候选 UI 已分为两个进程，通过 Windows named pipe 交换 model 和意图；引擎仍在主程序内同步调用。
 
-UI 接口保持后端独立。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及其集成形式尚未确定；现有接口不代表已承诺实现这些后端。
+UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交互结果，文字测量、
+场景校验与绘制由原生 UI 提供，见 [WASM 后端](wasm-backends.md)。
+Rune（rune-rs）仍仅为潜在探索方向，尚未确定是否采用。
 候选 UI 的业务 model/action 通道与 backend 控制通道分离：Host 只发送 backend ID
 和通用控制操作，UI 进程负责 backend 配置、校验、保存和 reload。设置 schema/value
 使用 `google.protobuf.Struct` 传递 backend settings payload，Host 不读取 backend
 专属 TOML 字段；控制消息不再嵌套 JSON 字节串。
+后端列表的 `BackendEntry` 属于通用控制协议；host 仅消费 UI 返回的列表，
+不扫描清单、不判断 renderer 可用性。具体 UI 模块由 `ui-runtime` feature 启用，
+默认 host 构建不包含 Wasmi、UI SDK 或 XAML 绑定生成依赖。
+最低系统版本由 renderer 声明并在创建前检查，WASM 使用 HWND Direct2D 的门槛。
 
 TSF、多客户端输入、服务化和未来双向异步扩展统一见
 [首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
@@ -118,7 +124,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | legacy / win10 / abc / eleven 装配和分派、后端切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
+| `src/candidate/backend.rs` | 原生及 WASM backend 装配、切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
@@ -128,6 +134,8 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/ui/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
 | `src/ui/backends/eleven/` | Windows 11 风格横向换行、强调色短条、翻页及中英文模式提示；生成单 Main scene，只持有测量/环境服务代理 | renderer/HWND 所有权、Rime API |
 | `src/ui/requirements.rs` | 各 backend 的最低 Windows 版本声明、真实系统版本查询、切换前校验与控制面 requirements | backend 样式、引擎 |
+| `src/ui/registry.rs`、`src/ui/wasm.rs` | 插件清单发现、设置校验、受限 Wasmi 实例及原生场景转换 | 引擎、文件/网络 guest imports、guest 直接绘制 |
+| `crates/ui-wasm-sdk/` | 可独立编译的 ABI v1 数据类型及 Rust guest 导出宏 | Windows、WASI、主程序 crate |
 | `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
 | `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |

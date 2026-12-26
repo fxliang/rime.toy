@@ -13,7 +13,8 @@ pub(super) use wire::frame::Body;
 pub(super) const VERSION: u32 = 1;
 pub(super) const UI_UTF8: u32 = 1;
 pub(super) const MAX_FRAME: usize = 2 * 1024 * 1024;
-pub(super) const MAX_CONTROL: usize = 4096;
+// Dynamic backend catalogs and settings schemas can exceed a few KiB.
+pub(super) const MAX_CONTROL: usize = 64 * 1024;
 const MAX_TEXT: usize = 1024 * 1024;
 const MAX_CANDIDATES: usize = 1024;
 
@@ -731,6 +732,40 @@ mod tests {
             };
             assert_eq!(result, intent);
         }
+    }
+
+    #[test]
+    fn backend_catalog_roundtrips_without_a_ui_runtime() {
+        use crate::protocol::view::BackendEntry;
+        let entries = vec![
+            BackendEntry {
+                id: "thirdparty.layout".into(),
+                name: "自定义后端".into(),
+                available: true,
+                error: None,
+            },
+            BackendEntry {
+                id: "thirdparty.unavailable".into(),
+                name: "Unavailable backend".into(),
+                available: false,
+                error: Some("renderer unavailable".into()),
+            },
+        ];
+        let response = UiControlResponse {
+            request_id: 2,
+            success: true,
+            backend: "thirdparty.layout".into(),
+            error: None,
+            payload: Some(serde_json::json!({ "entries": entries })),
+        };
+        let Payload::ControlResponse(actual) =
+            payload(frame(Payload::ControlResponse(response), 7).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        let decoded: Vec<BackendEntry> =
+            serde_json::from_value(actual.payload.unwrap()["entries"].clone()).unwrap();
+        assert_eq!(decoded, entries);
     }
 
     #[test]

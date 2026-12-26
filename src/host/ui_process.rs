@@ -188,6 +188,7 @@ mod tests {
         current.assert_exited();
     }
 
+    #[cfg(feature = "ui-runtime")]
     #[test]
     fn replacing_ui_process_reads_edited_config_from_disk() {
         let mut child = UiProcess::new().unwrap();
@@ -243,6 +244,7 @@ mod tests {
         std::fs::remove_dir(source_dir).unwrap();
     }
 
+    #[cfg(feature = "ui-runtime")]
     #[test]
     #[ignore = "subprocess fixture for replacing_ui_process_reads_edited_config_from_disk"]
     fn config_child() {

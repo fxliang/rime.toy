@@ -11,6 +11,7 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | bindgen | 0.69.5 | BSD-3-Clause |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | bytes | 1.12.2 | MIT |
 | cexpr | 0.6.0 | Apache-2.0/MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
@@ -18,7 +19,9 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | either | 1.19.0 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
 | errno | 0.3.15 | MIT OR Apache-2.0 |
+| foldhash | 0.1.5 | Zlib |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
+| hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 |
 | home | 0.5.12 | MIT OR Apache-2.0 |
 | indexmap | 2.15.0 | Apache-2.0 OR MIT |
@@ -26,8 +29,10 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | itoa | 1.0.19 | MIT OR Apache-2.0 |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 |
 | lazycell | 1.3.0 | MIT/Apache-2.0 |
+| leb128fmt | 0.1.0 | MIT OR Apache-2.0 |
 | libc | 0.2.192 | MIT OR Apache-2.0 |
 | libloading | 0.8.9 | ISC |
+| libm | 0.2.16 | MIT |
 | librime-sys | 0.5.0 | BSD-3-Clause |
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | log | 0.4.35 | MIT OR Apache-2.0 |
@@ -46,12 +51,15 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT |
 | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 |
 | shlex | 1.3.0 | MIT OR Apache-2.0 |
+| spin | 0.9.9 | MIT |
+| string-interner | 0.19.0 | MIT/Apache-2.0 |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | toml | 0.8.23 | MIT OR Apache-2.0 |
@@ -59,6 +67,16 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | toml_edit | 0.22.27 | MIT OR Apache-2.0 |
 | toml_write | 0.1.2 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
+| unicode-width | 0.2.3 | MIT OR Apache-2.0 |
+| wasm-encoder | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wasmi | 2.0.6 | MIT/Apache-2.0 |
+| wasmi_collections | 2.0.6 | MIT/Apache-2.0 |
+| wasmi_core | 2.0.6 | MIT/Apache-2.0 |
+| wasmi_ir | 2.0.6 | MIT/Apache-2.0 |
+| wasmparser | 0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wasmparser | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wast | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| wat | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | which | 4.4.2 | MIT |
 | windows | 0.101.0 | MIT OR Apache-2.0 |
 | windows-bindgen | 0.101.0 | MIT OR Apache-2.0 |
