@@ -50,13 +50,11 @@ pub(super) struct Runtime {
     pub(super) deployer: Option<super::instance::SingleInstance>,
     pub(super) watched_deploy: super::watch_deploy::Pending,
     pub(super) system_ime: super::system_ime::SystemIme,
+    pub(super) ui_backend: String,
 }
 
 impl Runtime {
-    pub(super) fn menu_snapshot(
-        &mut self,
-        ui_config_path: &std::path::Path,
-    ) -> super::tray_menu::Snapshot {
+    pub(super) fn menu_snapshot(&mut self) -> super::tray_menu::Snapshot {
         use crate::protocol::rime::{RimeRequest, RimeResponse};
         if let Err(error) = self.host.input_target_changed() {
             crate::startup::event(format_args!("TRAY CLEAR ERROR {error}"));
@@ -73,17 +71,13 @@ impl Runtime {
                 result => crate::startup::event(format_args!("TRAY OPTION LIST ERROR {result:?}")),
             }
         }
-        let backend = super::config::load_ui_backend(ui_config_path).unwrap_or_else(|error| {
-            crate::startup::event(format_args!("TRAY UI BACKEND ERROR {error}"));
-            String::new()
-        });
         super::tray_menu::Snapshot {
             enabled: self.host.enabled(),
             busy,
             debug: crate::startup::debug_enabled(),
             language: self.config.language.clone(),
             position: self.config.position_type,
-            backend,
+            backend: self.ui_backend.clone(),
             schema: self.host.model().status.schema_id.clone(),
             schemas,
             options,
@@ -94,7 +88,6 @@ impl Runtime {
         &mut self,
         command: super::tray_menu::Command,
         config_path: &std::path::Path,
-        ui_config_path: &std::path::Path,
         watcher: &mut super::file_watch::FileWatcher,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use super::tray_menu::{Command, Directory};
@@ -145,24 +138,22 @@ impl Runtime {
                 self.reload_config(config_path, watcher)?;
             }
             Command::Backend(backend) => {
-                let current = super::config::load_ui_backend(ui_config_path)?;
                 crate::startup::event(format_args!(
-                    "TRAY BACKEND SELECT path={} current={} next={backend}",
-                    ui_config_path.display(),
-                    current
+                    "TRAY BACKEND SELECT current={} next={backend}",
+                    self.ui_backend
                 ));
-                if current != backend {
-                    super::config::save_ui_backend(ui_config_path, backend)?;
-                    if let Err(error) = self.host.reload_ui_config() {
-                        crate::startup::event(format_args!(
-                            "UI BACKEND RELOAD SEND ERROR {error}; restarting UI"
-                        ));
-                        self.restart_ui(true);
-                    } else {
-                        crate::startup::event(format_args!(
-                            "UI BACKEND SWITCH REQUESTED backend={backend}"
-                        ));
-                    }
+                if self.ui_backend != backend {
+                    self.host
+                        .send_ui_control(crate::protocol::view::UiControlRequest {
+                            request_id: 1,
+                            action: "set_active_backend".into(),
+                            backend: backend.into(),
+                            payload: None,
+                        })?;
+                    crate::startup::event(format_args!(
+                        "UI BACKEND CONTROL REQUESTED backend={backend}"
+                    ));
+                    self.ui_backend = backend.into();
                 }
             }
             Command::Language(language) => {

@@ -6,7 +6,10 @@ use super::overlapped::{Event, Operation, raw, win_io};
 use super::ui_protocol::wire;
 use super::ui_protocol::{self as protocol, Body, Decoder, Payload};
 use crate::protocol::model::UiModel;
-use crate::protocol::view::{HostUiPort, UiIntent, UiLinkError, UiPresentation, ViewHostPort};
+use crate::protocol::view::{
+    HostUiPort, UiControlRequest, UiControlResponse, UiIntent, UiLinkError, UiPresentation,
+    ViewHostPort,
+};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
@@ -37,6 +40,8 @@ struct Mailbox {
     reload_config: bool,
     model: Option<UiModel>,
     intents: VecDeque<UiIntent>,
+    control_requests: VecDeque<UiControlRequest>,
+    control_responses: VecDeque<UiControlResponse>,
 }
 
 struct Shared {
@@ -195,6 +200,30 @@ impl HostUiPort for PipeHostPort {
         self.0.notify();
         Ok(())
     }
+    fn send_control(&mut self, request: UiControlRequest) -> Result<(), UiLinkError> {
+        if self.0.shared.disconnected.load(Ordering::Acquire) {
+            return Err(link_error("UI transport stopped"));
+        }
+        self.0
+            .shared
+            .mailbox
+            .lock()
+            .map_err(link_error)?
+            .control_requests
+            .push_back(request);
+        self.0.notify();
+        Ok(())
+    }
+    fn try_control_response(&mut self) -> Result<Option<UiControlResponse>, UiLinkError> {
+        Ok(self
+            .0
+            .shared
+            .mailbox
+            .lock()
+            .map_err(link_error)?
+            .control_responses
+            .pop_front())
+    }
     fn publish_model(&mut self, model: UiModel) -> Result<(), UiLinkError> {
         if self.0.shared.disconnected.load(Ordering::Acquire) {
             return Err(link_error("UI transport stopped"));
@@ -263,6 +292,30 @@ impl ViewHostPort for PipeViewPort {
                 .map_err(link_error)?
                 .reload_config,
         ))
+    }
+    fn try_control_request(&mut self) -> Result<Option<UiControlRequest>, UiLinkError> {
+        Ok(self
+            .0
+            .shared
+            .mailbox
+            .lock()
+            .map_err(link_error)?
+            .control_requests
+            .pop_front())
+    }
+    fn send_control_response(&mut self, response: UiControlResponse) -> Result<(), UiLinkError> {
+        if self.0.shared.disconnected.load(Ordering::Acquire) {
+            return Err(link_error("UI host disconnected"));
+        }
+        self.0
+            .shared
+            .mailbox
+            .lock()
+            .map_err(link_error)?
+            .control_responses
+            .push_back(response);
+        self.0.notify();
+        Ok(())
     }
     fn try_model(&mut self) -> Result<Option<UiModel>, UiLinkError> {
         if self.0.shared.disconnected.load(Ordering::Acquire) {
@@ -480,18 +533,30 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
                     Some(Payload::ReloadConfig)
                 } else if host {
                     mailbox
-                        .model
-                        .as_ref()
-                        .filter(|m| Some(m.revision) != last_revision)
-                        .map(|m| {
-                            last_revision = Some(m.revision);
-                            Payload::Model(Box::new(m.clone()))
+                        .control_requests
+                        .pop_front()
+                        .map(Payload::ControlRequest)
+                        .or_else(|| {
+                            mailbox
+                                .model
+                                .as_ref()
+                                .filter(|m| Some(m.revision) != last_revision)
+                                .map(|m| {
+                                    last_revision = Some(m.revision);
+                                    Payload::Model(Box::new(m.clone()))
+                                })
                         })
                 } else {
                     mailbox
                         .presentation
                         .take()
                         .map(Payload::Presentation)
+                        .or_else(|| {
+                            mailbox
+                                .control_responses
+                                .pop_front()
+                                .map(Payload::ControlResponse)
+                        })
                         .or_else(|| mailbox.intents.pop_front().map(Payload::Intent))
                 }
             };
@@ -557,6 +622,12 @@ fn exchange(pipe: &File, shared: &Shared, host: bool) -> io::Result<()> {
                         if host && presentation.navigation.is_valid() =>
                     {
                         mailbox.presentation = Some(presentation);
+                    }
+                    Payload::ControlRequest(request) if !host => {
+                        mailbox.control_requests.push_back(request);
+                    }
+                    Payload::ControlResponse(response) if host => {
+                        mailbox.control_responses.push_back(response);
                     }
                     Payload::ReloadConfig if !host => mailbox.reload_config = true,
                     Payload::Model(model) if !host => {

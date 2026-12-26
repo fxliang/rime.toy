@@ -3,6 +3,10 @@
 本文描述当前 Windows 应用实现。主程序与候选 UI 已分为两个进程，通过 Windows named pipe 交换 model 和意图；引擎仍在主程序内同步调用。
 
 UI 接口保持后端独立。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及其集成形式尚未确定；现有接口不代表已承诺实现这些后端。
+候选 UI 的业务 model/action 通道与 backend 控制通道分离：Host 只发送 backend ID
+和通用控制操作，UI 进程负责 backend 配置、校验、保存和 reload。设置 schema/value
+使用 `google.protobuf.Struct` 传递 backend settings payload，Host 不读取 backend
+专属 TOML 字段；控制消息不再嵌套 JSON 字节串。
 
 TSF、多客户端输入、服务化和未来双向异步扩展统一见
 [首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
@@ -20,10 +24,12 @@ flowchart TD
         Owner["UiProcess / Job Object"]
     end
     Link["named pipe / 后台收发线程<br/>HostUiPort / ViewHostPort"]
+    Control["UI control plane<br/>backend/settings requests"]
     subgraph Child["候选 UI rime.toy.ui.exe"]
         Base["UiSession + UiController<br/>本地 model 镜像、刷新、意图回传"]
-        View["UiBackend<br/>绑定 UiModel"]
-        DC["可选 view：Legacy / Windows 10<br/>各自布局和绘制"]
+        View["UiBackend<br/>绑定 UiModel / 生成场景"]
+        Scene["RenderScene<br/>平台无关绘制描述"]
+        Renderer["UiRenderer<br/>宿主提供"]
         Mouse["UI 鼠标 hook"]
     end
 
@@ -31,12 +37,16 @@ flowchart TD
     Host <-->|"请求 / 响应"| RimePort
     RimePort <--> Engine
     Host -->|"UiModel 快照"| Link
+    Host -->|"ControlRequest"| Control
+    Control -->|"ControlResponse"| Host
     Link -->|"UiModel 快照"| Base
     Base -->|"UiIntent：revision + UiAction"| Link
     Link -->|"UiIntent"| Host
+    Control -->|"backend registry/config service"| Base
     Base -->|"flush 最新 model"| View
     View -->|"用户意图，经基座回传"| Base
-    View -->|"当前实现"| DC
+    View --> Scene
+    Scene --> Renderer
     Mouse -->|"指针事件"| Base
     Windows --> Owner
     Owner -->|"暂停创建 → Job → 恢复 / 退出清理"| Base
@@ -108,16 +118,18 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、鼠标 hook、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、legacy 截图适配 | 引擎、IPC 样式 |
+| `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、shell renderer 所有权、scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
-| `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局和样式 |
+| `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
-| `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局、显示列表、Windows 图形 host | Rime API、文本注入 |
-| `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、简单配置与交互、D2D HWND 绘制 | legacy 样式/布局/显示列表、Rime API |
+| `src/ui/render.rs` | 平台无关 `RenderScene`、`UiRenderer` 和 renderer 能力描述 | HWND、D2D、DirectWrite、窗口消息 |
+| `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局直接产出 RenderScene；`services.rs` 只代理测量、锚点和窗口辅助 | Rime API、文本注入、renderer 呈现 |
+| `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
+| `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、`HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
 | `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
 | `src/ui/config.rs`、`src/ui/backends/legacy/settings.rs` | 独立 UI TOML、后端选择、legacy 配置解析与范围校验 | host 配置、Rime API、IPC 样式传输 |
-| `src/ui/backends/legacy/windows/fonts.rs` | 进程私有 DirectWrite font collection、资源替换和格式缓存失效 | 字体安装、系统注册、引擎或 IPC 样式字段 |
+| `src/ui/renderers/direct_composition/fonts.rs` | 进程私有 DirectWrite font collection、资源替换和格式缓存失效 | 字体安装、系统注册、引擎或 IPC 样式字段 |
 | `src/host/event_loop.rs` | 主程序装配、消息循环、键盘 hook、位置获取 |
 | `src/host/keyboard.rs` | 按键状态和 keysym 转换 | view 样式 |
 | `src/host/focus.rs` | WinEvent 焦点/前景变化唤醒、当前前景/焦点 HWND 与线程/进程身份 | 引擎、候选样式、accessibility 文本查询 |
@@ -132,7 +144,29 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - `AppHost` 拥有引擎端口、UI 宿主端口和权威 `UiModel`。
 - `UiSession` 拥有 UI 通道的 view 端和 `UiController`。
 - `UiController` 拥有接收到的 model 镜像和具体 view。
-- DirectComposition view 拥有样式、布局与命中区域；其 host 拥有 HWND 和图形资源。
+- backend 拥有样式、布局、场景、呈现意图和命中区域；UI shell
+  (`src/candidate/backend.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
+  `RenderScene::validate` 与 `UiRenderer::present`。legacy / win10 都通过同一
+  `UiRenderer` 契约进入呈现；backend 不拥有 renderer、HWND 或图形资源。
+  legacy layout 直接产出 `RenderScene` 与命中信息，不保留旧绘制缓存；scene capability
+  由 shell renderer 声明并用于边界校验。legacy 的精确 DirectWrite 测量作为布局 service
+  扩展保留，以免通用 `TextMeasure` 丢失方向、行距、ink/caret 等语义。
+  具体 renderer 位于共享 `src/ui/renderers/`：`DirectCompositionRenderer`
+  (DirectComposition + Direct2D) 与 `HwndDirect2DRenderer` (D2D HWND target)，命名按
+  渲染技术而非后端风格。
+`RenderScene::validate` 在 renderer 边界校验尺寸、文字、几何、命中区和能力声明；
+backend 不得把 renderer 不支持的 image/shadow 等节点静默降级。迁移顺序是先统一
+基础矩形、线条、文字和命中区域，再补齐阴影、图片、裁剪、文字方向与选区。
+`HwndDirect2DRenderer` 对 shadow 使用多层 alpha 轮廓近似软阴影；image resource key 当前按
+文件路径由 WIC 解码并缓存为 D2D bitmap，target 重建时失效。后续共享资源解析前仍需
+验证 DPI 和兼容像素语义。
+`HwndDirect2DRenderer` 已补齐 scene 裁剪节点的递归 Direct2D 绘制，并通过 `clipping`
+capability 声明支持范围；`DirectCompositionRenderer` 直接绘制
+rectangle/shadow/text/status icon/clip，
+文字方向/折行、字体回退、行距和 caret 均接入 scene。scene 通过 capability 校验后进入
+生产绘制，不支持时在 renderer 边界报错，不由 backend 降级到另一套绘制模型。此前的
+原有离屏等价对照已由 scene 契约测试取代；这不等同于桌面视觉验收或真实窗口
+DPI 切换验收。
 - Windows runtime 持有宿主、UI 子进程与 Job Object；UI 子进程拥有基座和 view。
 
 `UiModel` 包含 context、status、schema_icons、application、input_position、panel_position 和 revision。宿主合并引擎状态、通用应用身份和平台位置，每次改变递增 revision；UI 基座接收后保留该序号，不重新编号。`panel_position` 为通用面板对齐偏好，不携带 backend 样式；UI 用实际尺寸和鼠标锚点所在屏幕工作区解析固定位置。固定位置停用 sticky 上翻；全屏继续居中，纯图标跟随设置可覆盖固定对齐。当前 IPC 为 UI Protobuf v1；context.commit_preview 是引擎提供的通用提交预览文本，legacy 的 preedit.rs 在本地副本上处理 composition/preview/preview_all，样式及拼接结果不写回引擎或 host model。领域 Text 仍以 UTF-8 byte offsets 表达范围，wire 适配器显式映射并校验 UTF-16 code-unit offsets。
@@ -190,7 +224,8 @@ legacy 的 margin 在配置解析中保留符号、按绝对值夹取到至少�
 
 legacy 用 UI 本地 `placement::Sticky` 记录非全屏候选的上翻状态：第一次按含阴影留白的物理窗口高度判断下方空间，此后候选变短也保持上方。候选消失、上下文为空或因负 margin 隐藏、锚点 x/底部相对上一帧移动超过 50 个物理像素、工作区/DPI 或锚点种类变化时重置；方案切换和成功替换配置也重置。全屏和无候选提示不保留 sticky。呈现成功后才保存新状态。
 
-`vertical_auto_reverse`（默认 false）复用这次最终上下方判断，仅普通非全屏 `vertical` 生效。触发时再布局一次，按完整文本块/候选行平移，命中保持原页面索引。逐项滚轮方向反转，直接翻页方向不变。backend 把最终方向写入 UI 内部 `Frame.placement_above`，Windows host 据此定位，不再独立根据缩短后的高度改回下方；Frame 未指定方向时允许独立绘制路径自动判断。不新增配置或 IPC 样式。
+`vertical_auto_reverse`（默认 false）复用这次最终上下方判断，仅普通非全屏 `vertical` 生效。触发时再布局一次，按完整文本块/候选行平移，命中保持原页面索引。逐项滚轮方向反转，直接翻页方向不变。backend 把最终方向写入
+`RenderPresentation::placement_above`，Windows renderer 据此定位，不再独立根据缩短后的高度改回下方。不新增配置或 IPC 样式。
 
 Host 与 UI 在创建窗口前启用 per-monitor V2 DPI awareness。view 不查询目标应用的光标，host 不查询 view 的布局尺寸。use_caret_hook 默认关闭；启用后 worker 在外部 accessibility 失败时使用构建期汇编、校验并嵌入 host 的 x86/x64 探针，不发布辅助 EXE/DLL。主程序直接识别目标、写入探针、创建远端线程，并读取返回矩形。探针在目标 UI 线程安装临时 `WH_CALLWNDPROC` hook，通过原版 TSF COM 编辑会话读取 caret，不实现 TSF 输入服务。ARM/ARM64EC 与 ARM 主机仿真场景、权限或模块查询失败均普通回退。宿主远端线程等待 150ms；未完成时保留单个 pending 分配。远端返回 3 表示内部 200ms 消息等待失败，UI callback 可能仍运行，因此即使远端线程已结束，也保留页面并停止探测至目标退出；未知退出状态同样处理。worker 退出不释放状态不确定的执行页面，目标退出时回收。源码、ABI 与 SHA-256 见 resource/caret-hook-origin.md；真实应用、跨位数、provider 卡住和跨 DPI 仍待桌面验收。
 
@@ -201,7 +236,7 @@ Host 与 UI 在创建窗口前启用 per-monitor V2 DPI awareness。view 不查�
    `semi_hilite` 只更新 backend 本地 hover，通过 `take_repaint_request` 让 controller 标记 dirty；事件循环随后 `flush_ui`，沿用原 model/revision 绘制。渲染失败时 dirty 保留供重试，本地装饰不进入 IPC 或引擎。
    `click_to_capture` 开启时，有候选的面板点击附带本地截图任务；hook 保存矩形、revision、呈现帧序号、origin 和原动作，消息循环确认仍有效后执行屏幕截图写剪贴板，再发送原选择/翻页意图。截图与剪贴板不进入 IPC，默认关闭。
 3. 具体 view 自己判断命中并返回 `UiAction`。
-   LeftPress 高亮并保存页面候选，LeftRelease 只在同候选命中时提交；页/候选/应用/方案/锚点/样式变化或 Cancel 使按压失效。按压短条缩小至 0.8，一秒定时器只恢复装饰，不取消仍按住的按钮。LeftClick 保留供脚本直接选择。基座在处理本地装饰前保存本帧是否允许交互，拒绝未成功呈现或已有 dirty 状态的动作；不会因为本次按压标脏而误拒绝高亮。截图任务先按捕获 revision 发意图，再读新 model 重绘。
+   LeftPress 高亮并保存页面候选，LeftRelease 只在同候选命中时提交；页/候选/应用/方案/锚点/样式变化或 Cancel 使按压失效。高亮响应携带的 `highlighted`、`commit_preview` 等临时字段变化不取消按压；win10 与 legacy 采用相同的取消范围。按压短条缩小至 0.8，一秒定时器只恢复装饰，不取消仍按住的按钮。LeftClick 保留供脚本直接选择。基座在处理本地装饰前保存本帧是否允许交互，拒绝未成功呈现或已有 dirty 状态的动作；不会因为本次按压标脏而误拒绝高亮。截图任务先按捕获 revision 发意图，再读新 model 重绘。
 4. 基座发送 `UiIntent { revision, action }`。
 5. pipe worker 收到意图后唤醒主程序消息循环，后者调用 `process_ui_action()`。
 6. 宿主验证 revision，经 Rime 协议执行候选选择、移动高亮或翻页。legacy 在 UI 端解释 `paging_on_scroll`：默认发送 `MoveCandidate`，页内调用 librime 高亮 API，越界使用上下键；启用时发送 `ScrollCandidates`，调用 librime `change_page`。配置不跨 IPC 传递。

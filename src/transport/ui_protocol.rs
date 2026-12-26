@@ -3,6 +3,7 @@
 use crate::protocol::{application::ApplicationInfo, model::*, view::*};
 use bytes::{Buf, BytesMut};
 use prost::Message;
+use prost_types::{ListValue, Struct, Value, value::Kind};
 use std::{io, path::PathBuf};
 
 pub(super) mod wire {
@@ -24,12 +25,87 @@ pub(super) enum Payload {
     Intent(UiIntent),
     Shutdown,
     RequestSnapshot,
+    ControlRequest(UiControlRequest),
+    ControlResponse(UiControlResponse),
 }
 pub(super) fn invalid(message: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 fn required<T>(v: Option<T>) -> io::Result<T> {
     v.ok_or_else(|| invalid("missing required UI message field"))
+}
+fn json_to_struct(value: Option<serde_json::Value>) -> io::Result<Option<Struct>> {
+    let Some(serde_json::Value::Object(object)) = value else {
+        return match value {
+            None => Ok(None),
+            Some(_) => Err(invalid("UI control payload must be an object")),
+        };
+    };
+    fn convert(value: serde_json::Value) -> io::Result<Value> {
+        let kind = match value {
+            serde_json::Value::Null => Kind::NullValue(0),
+            serde_json::Value::Bool(value) => Kind::BoolValue(value),
+            serde_json::Value::Number(value) => Kind::NumberValue(
+                value
+                    .as_f64()
+                    .ok_or_else(|| invalid("UI control payload number is not finite"))?,
+            ),
+            serde_json::Value::String(value) => Kind::StringValue(value),
+            serde_json::Value::Array(values) => Kind::ListValue(ListValue {
+                values: values.into_iter().map(convert).collect::<io::Result<_>>()?,
+            }),
+            serde_json::Value::Object(values) => Kind::StructValue(Struct {
+                fields: values
+                    .into_iter()
+                    .map(|(key, value)| Ok((key, convert(value)?)))
+                    .collect::<io::Result<_>>()?,
+            }),
+        };
+        Ok(Value { kind: Some(kind) })
+    }
+    Ok(Some(Struct {
+        fields: object
+            .into_iter()
+            .map(|(key, value)| Ok((key, convert(value)?)))
+            .collect::<io::Result<_>>()?,
+    }))
+}
+fn struct_to_json(value: Option<Struct>) -> io::Result<Option<serde_json::Value>> {
+    fn convert(value: Value) -> io::Result<serde_json::Value> {
+        match value.kind {
+            None => Ok(serde_json::Value::Null),
+            Some(Kind::NullValue(_)) => Ok(serde_json::Value::Null),
+            Some(Kind::BoolValue(value)) => Ok(value.into()),
+            Some(Kind::NumberValue(value)) if value.is_finite() => {
+                let value = serde_json::Number::from_f64(value)
+                    .ok_or_else(|| invalid("UI control payload number is not finite"))?;
+                Ok(value.into())
+            }
+            Some(Kind::NumberValue(_)) => Err(invalid("UI control payload number is not finite")),
+            Some(Kind::StringValue(value)) => Ok(value.into()),
+            Some(Kind::ListValue(value)) => Ok(serde_json::Value::Array(
+                value
+                    .values
+                    .into_iter()
+                    .map(convert)
+                    .collect::<io::Result<_>>()?,
+            )),
+            Some(Kind::StructValue(value)) => Ok(serde_json::Value::Object(
+                value
+                    .fields
+                    .into_iter()
+                    .map(|(key, value)| Ok((key, convert(value)?)))
+                    .collect::<io::Result<_>>()?,
+            )),
+        }
+    }
+    value
+        .map(|value| {
+            convert(Value {
+                kind: Some(Kind::StructValue(value)),
+            })
+        })
+        .transpose()
 }
 fn bounded(text: String) -> io::Result<String> {
     if text.len() > MAX_TEXT {
@@ -319,6 +395,19 @@ pub(super) fn frame(payload: Payload, epoch: u64) -> io::Result<wire::Frame> {
         Payload::ReloadConfig => Body::ReloadConfig(wire::Empty {}),
         Payload::Shutdown => Body::Shutdown(wire::Empty {}),
         Payload::RequestSnapshot => Body::RequestSnapshot(wire::Empty {}),
+        Payload::ControlRequest(request) => Body::ControlRequest(wire::ControlRequest {
+            request_id: request.request_id,
+            action: bounded(request.action)?,
+            backend: bounded(request.backend)?,
+            payload: json_to_struct(request.payload)?,
+        }),
+        Payload::ControlResponse(response) => Body::ControlResponse(wire::ControlResponse {
+            request_id: response.request_id,
+            success: response.success,
+            backend: bounded(response.backend)?,
+            error: response.error.map(bounded).transpose()?.unwrap_or_default(),
+            payload: json_to_struct(response.payload)?,
+        }),
     };
     Ok(wire::Frame {
         protocol_version: VERSION,
@@ -368,6 +457,19 @@ pub(super) fn payload(frame: wire::Frame) -> io::Result<Payload> {
         Body::ReloadConfig(_) => Payload::ReloadConfig,
         Body::Shutdown(_) => Payload::Shutdown,
         Body::RequestSnapshot(_) => Payload::RequestSnapshot,
+        Body::ControlRequest(request) => Payload::ControlRequest(UiControlRequest {
+            request_id: request.request_id,
+            action: bounded(request.action)?,
+            backend: bounded(request.backend)?,
+            payload: struct_to_json(request.payload)?,
+        }),
+        Body::ControlResponse(response) => Payload::ControlResponse(UiControlResponse {
+            request_id: response.request_id,
+            success: response.success,
+            backend: bounded(response.backend)?,
+            error: (!response.error.is_empty()).then_some(bounded(response.error)?),
+            payload: struct_to_json(response.payload)?,
+        }),
         _ => return Err(invalid("unexpected handshake after connection established")),
     })
 }
@@ -506,10 +608,20 @@ pub(super) fn established(frame: wire::Frame, epoch: u64, host: bool) -> io::Res
     let allowed = matches!(
         (&frame.body, host),
         (
-            Some(Body::Intent(_) | Body::Presentation(_) | Body::RequestSnapshot(_)),
+            Some(
+                Body::Intent(_)
+                    | Body::Presentation(_)
+                    | Body::RequestSnapshot(_)
+                    | Body::ControlResponse(_)
+            ),
             true
         ) | (
-            Some(Body::Snapshot(_) | Body::ReloadConfig(_) | Body::Shutdown(_)),
+            Some(
+                Body::Snapshot(_)
+                    | Body::ReloadConfig(_)
+                    | Body::Shutdown(_)
+                    | Body::ControlRequest(_)
+            ),
             false
         )
     );
@@ -619,6 +731,62 @@ mod tests {
             };
             assert_eq!(result, intent);
         }
+    }
+
+    #[test]
+    fn control_requests_and_responses_roundtrip_in_both_directions() {
+        let request = UiControlRequest {
+            request_id: 7,
+            action: "apply_settings".into(),
+            backend: "win10".into(),
+            payload: Some(serde_json::json!({"font_point": 18.0})),
+        };
+        let Payload::ControlRequest(actual) =
+            payload(frame(Payload::ControlRequest(request.clone()), 7).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(actual, request);
+
+        let response = UiControlResponse {
+            request_id: 7,
+            success: false,
+            backend: "win10".into(),
+            error: Some("invalid setting".into()),
+            payload: None,
+        };
+        let Payload::ControlResponse(actual) =
+            payload(frame(Payload::ControlResponse(response.clone()), 7).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(actual, response);
+        assert!(
+            established(
+                frame(Payload::ControlRequest(request.clone()), 7).unwrap(),
+                7,
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            established(
+                frame(Payload::ControlResponse(response), 7).unwrap(),
+                7,
+                true
+            )
+            .is_ok()
+        );
+        assert!(
+            frame(
+                Payload::ControlRequest(UiControlRequest {
+                    payload: Some(serde_json::json!("not an object")),
+                    ..request
+                }),
+                7
+            )
+            .is_err()
+        );
     }
     #[test]
     fn rejects_bad_ranges_enums_and_missing_actions() {

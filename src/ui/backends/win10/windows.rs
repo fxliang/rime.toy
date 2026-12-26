@@ -2,126 +2,99 @@ use super::{
     Hit, Interaction, Layout, PointerEvent, Rect, Settings, Theme, UiAction, UiBackend, UiModel,
     enabled,
 };
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::Common::*;
-use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::DirectWrite::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use crate::ui::render::{
+    Color as SceneColor, FontSpec, HitRegion, RenderScene, SceneNode, TextMeasure, TextMetrics,
+};
+use crate::ui::renderers::HwndDirect2DRenderer;
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-/// Owns its HWND and D2D HWND target; no legacy layout or display list is used.
 pub struct Win10Backend {
-    hwnd: HWND,
-    factory: ID2D1Factory,
-    write: IDWriteFactory,
-    target: Option<ID2D1HwndRenderTarget>,
-    format: IDWriteTextFormat,
-    small: IDWriteTextFormat,
     settings: Settings,
     dark: bool,
     layout: Layout,
     model: UiModel,
     interaction: Interaction,
-    origin: (i32, i32),
     scale: f32,
-    bounds: Option<(i32, i32, i32, i32)>,
     visible: bool,
     splits: Vec<(f32, f32)>,
-    #[cfg(test)]
-    suppress_show: bool,
+    presentation: Option<crate::ui::render::RenderPresentation>,
+    services: Box<dyn Win10LayoutServices>,
+}
+
+pub(crate) trait Win10LayoutServices {
+    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics>;
+    fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)>;
+    fn window_origin(&self) -> (i32, i32);
+}
+
+/// Backend-facing Win10 measurement and monitor services. The shell owns the
+/// renderer handle; this service never presents a scene.
+pub(crate) struct Win10Services {
+    renderer: Weak<RefCell<HwndDirect2DRenderer>>,
+}
+
+impl Win10Services {
+    pub(crate) fn from_renderer(renderer: Rc<RefCell<HwndDirect2DRenderer>>) -> Self {
+        Self {
+            renderer: Rc::downgrade(&renderer),
+        }
+    }
+
+    fn renderer(&self) -> windows::core::Result<Rc<RefCell<HwndDirect2DRenderer>>> {
+        self.renderer.upgrade().ok_or_else(|| {
+            windows::core::Error::new(
+                windows::core::HRESULT(0x80004003u32 as i32),
+                "win10 renderer is no longer owned by the UI shell",
+            )
+        })
+    }
+}
+
+impl Win10LayoutServices for Win10Services {
+    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics> {
+        let renderer = self.renderer()?;
+        let renderer = renderer.borrow();
+        renderer.measure_text(request)
+    }
+
+    fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)> {
+        let renderer = self.renderer()?;
+        let renderer = renderer.borrow();
+        renderer.environment(anchor)
+    }
+
+    fn window_origin(&self) -> (i32, i32) {
+        self.renderer()
+            .map(|renderer| renderer.borrow().window_origin())
+            .unwrap_or_default()
+    }
 }
 
 impl Win10Backend {
-    pub fn new(
+    pub(crate) fn new(
         settings: Settings,
-        thread: u32,
-        theme: u32,
-        repaint: u32,
+        services: impl Win10LayoutServices + 'static,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         settings.validate()?;
-        unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let (format, small) = formats(&write, &settings)?;
-            let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                w!("STATIC"),
-                w!("rime.toy Windows 10 candidates"),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                None,
-                None,
-                None,
-                None,
-            )?;
-            let target = match factory.CreateHwndRenderTarget(
-                &D2D1_RENDER_TARGET_PROPERTIES {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                    hwnd,
-                    pixelSize: D2D_SIZE_U {
-                        width: 1,
-                        height: 1,
-                    },
-                    presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                },
-            ) {
-                Ok(target) => target,
-                Err(error) => {
-                    let _ = DestroyWindow(hwnd);
-                    return Err(error.into());
-                }
-            };
-            // Install only after all fallible graphics/font creation has succeeded.
-            if let Err(error) =
-                SetWindowSubclass(hwnd, Some(window_proc), repaint as usize, thread as usize).ok()
-            {
-                let _ = DestroyWindow(hwnd);
-                return Err(error.into());
-            }
-            if let Err(error) = crate::ui::theme::watch_settings(hwnd, thread, theme) {
-                let _ = DestroyWindow(hwnd);
-                return Err(error.into());
-            }
-            Ok(Self {
-                hwnd,
-                factory,
-                write,
-                target: Some(target),
-                format,
-                small,
-                settings,
-                dark: crate::ui::theme::apps_use_dark_mode(),
-                layout: Layout::default(),
-                model: UiModel::default(),
-                interaction: Interaction::default(),
-                origin: (0, 0),
-                scale: 1.0,
-                bounds: None,
-                visible: false,
-                splits: Vec::new(),
-                #[cfg(test)]
-                suppress_show: false,
-            })
-        }
+        Ok(Self {
+            settings,
+            dark: crate::ui::theme::apps_use_dark_mode(),
+            layout: Layout::default(),
+            model: UiModel::default(),
+            interaction: Interaction::default(),
+            scale: 1.0,
+            visible: false,
+            splits: Vec::new(),
+            presentation: None,
+            services: Box::new(services),
+        })
     }
 
     pub fn configure(&mut self, settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
         settings.validate()?;
-        let (format, small) = formats(&self.write, &settings)?;
-        self.format = format;
-        self.small = small;
         self.settings = settings;
         self.interaction = Interaction::default();
         Ok(())
@@ -133,32 +106,42 @@ impl Win10Backend {
         changed && self.settings.theme == Theme::System
     }
 
+    pub fn window_origin(&self) -> (f32, f32) {
+        let (x, y) = self.services.window_origin();
+        (x as f32, y as f32)
+    }
+
     fn measure(&self, value: &str, small: bool) -> windows::core::Result<f32> {
-        unsafe {
-            let value: Vec<u16> = value.encode_utf16().collect();
-            let layout = self.write.CreateTextLayout(
-                &value,
-                if small { &self.small } else { &self.format },
-                1_000_000.0,
-                1000.0,
-            )?;
-            let mut metrics = DWRITE_TEXT_METRICS::default();
-            layout.GetMetrics(&mut metrics)?;
-            Ok(metrics.widthIncludingTrailingWhitespace)
-        }
+        let metrics = self.services.measure_text(&TextMeasure {
+            text: value.into(),
+            font: FontSpec {
+                family: self.settings.font_face.clone(),
+                point_size: if small {
+                    self.settings.font_point * 0.75
+                } else {
+                    self.settings.font_point
+                },
+                ..Default::default()
+            },
+            max_width: None,
+        })?;
+        Ok(metrics.width)
     }
 
     fn hit(&self, x: i32, y: i32) -> Option<Hit> {
         if !self.visible {
             return None;
         }
+        let (origin_x, origin_y) = self.services.window_origin();
         self.layout.hit(
-            (x as f32 - self.origin.0 as f32) / self.scale,
-            (y as f32 - self.origin.1 as f32) / self.scale,
+            (x as f32 - origin_x as f32) / self.scale,
+            (y as f32 - origin_y as f32) / self.scale,
         )
     }
 
-    fn draw(&mut self) -> windows::core::Result<()> {
+    /// Builds the platform-neutral scene from the backend layout data.
+    /// This is intentionally side-effect free.
+    pub fn render_scene(&self) -> RenderScene {
         let dark = match self.settings.theme {
             Theme::System => self.dark,
             Theme::Light => false,
@@ -173,133 +156,179 @@ impl Win10Backend {
                 0xf8f8f8, 0xd9d9d9, 0xa6d8ff, 0xdcdcdc, 0x111111, 0x555555, 0xa5a5a5,
             )
         };
-        let target = self.target.as_ref().unwrap();
-        unsafe {
-            let brush = target.CreateSolidColorBrush(&color(text), None)?;
-            target.BeginDraw();
-            target.Clear(Some(&color(background)));
-            // Everything between BeginDraw/EndDraw is infallible.
-            let draw_text = |value: &str, bounds: Rect, small: bool, rgb| {
-                let value: Vec<u16> = value.encode_utf16().collect();
-                brush.SetColor(&color(rgb));
-                target.DrawText(
-                    &value,
-                    if small { &self.small } else { &self.format },
-                    &rect(bounds),
-                    &brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
-            };
-            let mut y = 0.0;
-            for value in [
-                &self.model.context.preedit.value,
-                &self.model.context.auxiliary.value,
-            ] {
-                if !value.is_empty() {
-                    draw_text(
-                        value,
-                        Rect {
-                            x: 10.0,
-                            y,
-                            width: (self.layout.width - 20.0).max(0.0),
-                            height: self.layout.row,
-                        },
-                        false,
-                        text,
-                    );
-                    y += self.layout.row;
-                }
-            }
-            for cell in &self.layout.cells {
-                let usable = enabled(&self.model, cell.hit);
-                let selected =
-                    matches!(cell.hit, Hit::Candidate(i) if i == self.model.context.highlighted);
-                if selected || (usable && self.interaction.hovered == Some(cell.hit)) {
-                    brush.SetColor(&color(if selected { active } else { hover }));
-                    target.FillRectangle(&rect(cell.rect), &brush);
-                }
-                let mut bounds = cell.rect;
-                bounds.x += 10.0;
-                bounds.width = (bounds.width - 20.0).max(0.0);
-                match cell.hit {
-                    Hit::Candidate(i) => {
-                        let candidate = &self.model.context.candidates[i];
-                        // Widths are measured before BeginDraw; use cached splits.
-                        let label = format!("{} ", candidate.label);
-                        let label_width = self.splits[i].0;
-                        let primary_width = self.splits[i].1;
-                        let mut label_bounds = bounds;
-                        label_bounds.width = label_bounds.width.min(label_width);
-                        draw_text(&label, label_bounds, true, secondary);
-                        bounds.x += label_width;
-                        bounds.width = (bounds.width - label_width).max(0.0);
-                        let mut primary_bounds = bounds;
-                        primary_bounds.width = primary_bounds.width.min(primary_width);
-                        draw_text(&candidate.text, primary_bounds, false, text);
-                        bounds.x += primary_width + 8.0;
-                        bounds.width = (bounds.width - primary_width - 8.0).max(0.0);
-                        if bounds.width > 0.0 {
-                            draw_text(&candidate.comment, bounds, true, secondary);
-                        }
-                    }
-                    Hit::Previous | Hit::Next => draw_text(
-                        if cell.hit == Hit::Previous {
-                            "‹"
-                        } else {
-                            "›"
-                        },
-                        bounds,
-                        false,
-                        if usable { text } else { disabled },
-                    ),
-                }
-                if cell.hit == Hit::Previous {
-                    brush.SetColor(&color(border));
-                    target.DrawLine(
-                        windows_numerics::Vector2 {
-                            x: cell.rect.x,
-                            y: cell.rect.y,
-                        },
-                        windows_numerics::Vector2 {
-                            x: cell.rect.x,
-                            y: cell.rect.y + cell.rect.height,
-                        },
-                        &brush,
-                        1.0,
-                        None,
-                    );
-                }
-            }
-            brush.SetColor(&color(border));
-            target.DrawRectangle(
-                &D2D_RECT_F {
-                    left: 0.5,
-                    top: 0.5,
-                    right: self.layout.width - 0.5,
-                    bottom: self.layout.height - 0.5,
-                },
-                &brush,
-                1.0,
-                None,
-            );
-            if self.layout.header > 0.0 && !self.model.context.candidates.is_empty() {
-                target.DrawLine(
-                    windows_numerics::Vector2 {
-                        x: 0.0,
-                        y: self.layout.header,
+        let mut scene = RenderScene {
+            size: crate::ui::render::Size {
+                width: self.layout.width,
+                height: self.layout.height,
+            },
+            background: scene_color(background),
+            ..Default::default()
+        };
+        let normal_font = || FontSpec {
+            family: self.settings.font_face.clone(),
+            point_size: self.settings.font_point,
+            ..Default::default()
+        };
+        let small_font = || FontSpec {
+            family: self.settings.font_face.clone(),
+            point_size: (self.settings.font_point * 0.85).max(1.0),
+            ..Default::default()
+        };
+        let mut y = 0.0;
+        for value in [
+            &self.model.context.preedit.value,
+            &self.model.context.auxiliary.value,
+        ] {
+            if !value.is_empty() {
+                scene.nodes.push(SceneNode::Text {
+                    rect: Rect {
+                        x: 10.0,
+                        y,
+                        width: (self.layout.width - 20.0).max(0.0),
+                        height: self.layout.row,
                     },
-                    windows_numerics::Vector2 {
-                        x: self.layout.width,
-                        y: self.layout.header,
-                    },
-                    &brush,
-                    1.0,
-                    None,
-                );
+                    text: value.clone(),
+                    font: normal_font(),
+                    color: scene_color(text),
+                    flow: Default::default(),
+                    line_spacing: None,
+                    caret: None,
+                });
+                y += self.layout.row;
             }
-            target.EndDraw(None, None)
         }
+        for cell in &self.layout.cells {
+            let usable = enabled(&self.model, cell.hit);
+            let selected =
+                matches!(cell.hit, Hit::Candidate(i) if i == self.model.context.highlighted);
+            if selected || (usable && self.interaction.hovered == Some(cell.hit)) {
+                scene.nodes.push(SceneNode::FillRect {
+                    rect: cell.rect,
+                    color: scene_color(if selected { active } else { hover }),
+                    corner_radius: 0.0,
+                });
+            }
+            scene.hit_regions.push(HitRegion {
+                id: match cell.hit {
+                    Hit::Candidate(index) => format!("candidate:{index}"),
+                    Hit::Previous => "page:previous".into(),
+                    Hit::Next => "page:next".into(),
+                },
+                rect: cell.rect,
+            });
+            let mut bounds = cell.rect;
+            bounds.x += 10.0;
+            bounds.width = (bounds.width - 20.0).max(0.0);
+            match cell.hit {
+                Hit::Candidate(index) => {
+                    let candidate = &self.model.context.candidates[index];
+                    let (label_width, primary_width) = self.splits[index];
+                    let label = format!("{} ", candidate.label);
+                    let mut label_bounds = bounds;
+                    label_bounds.width = label_bounds.width.min(label_width);
+                    scene.nodes.push(SceneNode::Text {
+                        rect: label_bounds,
+                        text: label,
+                        font: small_font(),
+                        color: scene_color(secondary),
+                        flow: Default::default(),
+                        line_spacing: None,
+                        caret: None,
+                    });
+                    bounds.x += label_width;
+                    bounds.width = (bounds.width - label_width).max(0.0);
+                    let mut primary_bounds = bounds;
+                    primary_bounds.width = primary_bounds.width.min(primary_width);
+                    scene.nodes.push(SceneNode::Text {
+                        rect: primary_bounds,
+                        text: candidate.text.clone(),
+                        font: normal_font(),
+                        color: scene_color(text),
+                        flow: Default::default(),
+                        line_spacing: None,
+                        caret: None,
+                    });
+                    bounds.x += primary_width + 8.0;
+                    bounds.width = (bounds.width - primary_width - 8.0).max(0.0);
+                    if bounds.width > 0.0 {
+                        scene.nodes.push(SceneNode::Text {
+                            rect: bounds,
+                            text: candidate.comment.clone(),
+                            font: small_font(),
+                            color: scene_color(secondary),
+                            flow: Default::default(),
+                            line_spacing: None,
+                            caret: None,
+                        });
+                    }
+                }
+                Hit::Previous | Hit::Next => {
+                    scene.nodes.push(SceneNode::Text {
+                        rect: bounds,
+                        text: if cell.hit == Hit::Previous {
+                            "‹".into()
+                        } else {
+                            "›".into()
+                        },
+                        font: normal_font(),
+                        color: scene_color(if usable { text } else { disabled }),
+                        flow: Default::default(),
+                        line_spacing: None,
+                        caret: None,
+                    });
+                }
+            }
+            if cell.hit == Hit::Previous {
+                scene.nodes.push(SceneNode::StrokeLine {
+                    start: (cell.rect.x, cell.rect.y),
+                    end: (cell.rect.x, cell.rect.y + cell.rect.height),
+                    color: scene_color(border),
+                    width: 1.0,
+                });
+            }
+        }
+        scene.nodes.push(SceneNode::StrokeLine {
+            start: (0.5, 0.5),
+            end: (self.layout.width - 0.5, 0.5),
+            color: scene_color(border),
+            width: 1.0,
+        });
+        scene.nodes.push(SceneNode::StrokeLine {
+            start: (0.5, 0.5),
+            end: (0.5, self.layout.height - 0.5),
+            color: scene_color(border),
+            width: 1.0,
+        });
+        scene.nodes.push(SceneNode::StrokeLine {
+            start: (self.layout.width - 0.5, 0.5),
+            end: (self.layout.width - 0.5, self.layout.height - 0.5),
+            color: scene_color(border),
+            width: 1.0,
+        });
+        scene.nodes.push(SceneNode::StrokeLine {
+            start: (0.5, self.layout.height - 0.5),
+            end: (self.layout.width - 0.5, self.layout.height - 0.5),
+            color: scene_color(border),
+            width: 1.0,
+        });
+        if self.layout.header > 0.0 && !self.model.context.candidates.is_empty() {
+            scene.nodes.push(SceneNode::StrokeLine {
+                start: (0.0, self.layout.header),
+                end: (self.layout.width, self.layout.header),
+                color: scene_color(border),
+                width: 1.0,
+            });
+        }
+        scene
+    }
+}
+
+fn scene_color(rgb: u32) -> SceneColor {
+    SceneColor {
+        red: ((rgb >> 16) & 0xff) as u8,
+        green: ((rgb >> 8) & 0xff) as u8,
+        blue: (rgb & 0xff) as u8,
+        alpha: 255,
     }
 }
 
@@ -308,13 +337,13 @@ impl UiBackend for Win10Backend {
     fn name(&self) -> &'static str {
         "win10"
     }
-
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
-        // A highlight response to our own press must preserve that press.
-        let mut old_context = self.model.context.clone();
-        old_context.highlighted = model.context.highlighted;
-        if old_context != model.context
-            || self.model.status != model.status
+        // A highlight response to our own press also refreshes provisional
+        // fields such as commit_preview. Only a change to the candidate/page
+        // mapping or anchor/target invalidates an in-flight press.
+        if self.model.context.candidates != model.context.candidates
+            || self.model.context.page != model.context.page
+            || self.model.status.schema_id != model.status.schema_id
             || self.model.application != model.application
             || self.model.input_position != model.input_position
             || self.model.panel_position != model.panel_position
@@ -326,9 +355,7 @@ impl UiBackend for Win10Backend {
             self.visible = false;
             self.layout = Layout::default();
             self.interaction = Interaction::default();
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
+            self.presentation = None;
             return Ok(());
         }
         let anchor = model.input_position.unwrap_or_else(|| {
@@ -342,27 +369,8 @@ impl UiBackend for Win10Backend {
                 ..Default::default()
             }
         });
-        let anchor_rect = RECT {
-            left: anchor.x as i32,
-            top: anchor.y as i32,
-            right: (anchor.x + anchor.width.max(1.0)) as i32,
-            bottom: (anchor.y + anchor.height.max(1.0)) as i32,
-        };
-        let monitor = unsafe { MonitorFromRect(&anchor_rect, MONITOR_DEFAULTTONEAREST) };
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        unsafe {
-            GetMonitorInfoW(monitor, &mut info).ok()?;
-        }
-        let mut dpi_x = 96;
-        let mut dpi_y = 96;
-        unsafe {
-            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y)?;
-        }
-        self.scale = dpi_x.max(1) as f32 / 96.0;
-        let work = info.rcWork;
+        let (scale, work) = self.services.environment(anchor)?;
+        self.scale = scale;
         let max = self
             .settings
             .max_width
@@ -390,99 +398,24 @@ impl UiBackend for Win10Backend {
             }
         }
         self.layout = Layout::new(&widths, header_width, lines, max, row);
-        let width = (self.layout.width * self.scale).ceil().max(1.0) as i32;
         let height = (self.layout.height * self.scale)
             .ceil()
             .max(1.0)
             .min((work.bottom - work.top) as f32) as i32;
         // Restrict hit geometry to the actual surface when the monitor is too short.
         self.layout.height = height as f32 / self.scale;
-        let (x, y) = place(model.panel_position, anchor, width, height, work);
-        self.origin = (x, y);
-        let bounds = (x, y, width, height);
-        unsafe {
-            if self.bounds != Some(bounds) {
-                SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    x,
-                    y,
-                    width,
-                    height,
-                    SWP_NOACTIVATE,
-                )?;
-                self.bounds = Some(bounds);
-            }
-            let size = D2D_SIZE_U {
-                width: width as u32,
-                height: height as u32,
-            };
-            if let Some(target) = &self.target {
-                target.SetDpi(dpi_x as f32, dpi_x as f32);
-                if let Err(error) = target.Resize(&size) {
-                    self.target = None;
-                    return Err(error);
-                }
-            } else {
-                self.target = Some(self.factory.CreateHwndRenderTarget(
-                    &D2D1_RENDER_TARGET_PROPERTIES {
-                        dpiX: dpi_x as f32,
-                        dpiY: dpi_x as f32,
-                        pixelFormat: D2D1_PIXEL_FORMAT {
-                            alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                    &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                        hwnd: self.hwnd,
-                        pixelSize: size,
-                        presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                    },
-                )?);
-            }
-        }
-        if let Err(error) = self.draw() {
-            self.target = None;
-            // Retry a lost target once, within this presentation transaction.
-            if error.code() == D2DERR_RECREATE_TARGET {
-                unsafe {
-                    self.target = Some(self.factory.CreateHwndRenderTarget(
-                        &D2D1_RENDER_TARGET_PROPERTIES {
-                            dpiX: dpi_x as f32,
-                            dpiY: dpi_x as f32,
-                            ..Default::default()
-                        },
-                        &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                            hwnd: self.hwnd,
-                            pixelSize: D2D_SIZE_U {
-                                width: width as u32,
-                                height: height as u32,
-                            },
-                            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                        },
-                    )?);
-                }
-                self.draw()?;
-            } else {
-                return Err(error);
-            }
-        }
-        if !self.visible {
-            #[cfg(test)]
-            let show = !self.suppress_show;
-            #[cfg(not(test))]
-            let show = true;
-            if show {
-                unsafe {
-                    let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                }
-            }
-            self.visible = true;
-        }
+        self.presentation = Some(crate::ui::render::RenderPresentation {
+            size: (self.layout.width, self.layout.height),
+            input_position: anchor,
+            panel_position: model.panel_position,
+            placement_above: None,
+            fullscreen: false,
+            antialias_mode: Default::default(),
+            corner_style: Default::default(),
+        });
+        self.visible = true;
         Ok(())
     }
-
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
         let hit = match event {
             PointerEvent::LeftPress { x, y }
@@ -490,7 +423,7 @@ impl UiBackend for Win10Backend {
             | PointerEvent::Move { x, y }
             | PointerEvent::LeftClick { x, y }
             | PointerEvent::Wheel { x, y, .. } => {
-                let local_y = (y as f32 - self.origin.1 as f32) / self.scale;
+                let local_y = (y as f32 - self.services.window_origin().1 as f32) / self.scale;
                 if local_y >= self.layout.height {
                     None
                 } else {
@@ -505,128 +438,16 @@ impl UiBackend for Win10Backend {
         self.interaction.handle(event, hit, &self.model)
     }
 
+    fn render_scene(&self) -> Option<RenderScene> {
+        Some(Win10Backend::render_scene(self))
+    }
+
+    fn render_presentation(&self) -> Option<crate::ui::render::RenderPresentation> {
+        self.presentation
+    }
+
     fn take_repaint_request(&mut self) -> bool {
         std::mem::take(&mut self.interaction.repaint)
-    }
-}
-
-impl Drop for Win10Backend {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
-}
-
-fn formats(
-    write: &IDWriteFactory,
-    settings: &Settings,
-) -> windows::core::Result<(IDWriteTextFormat, IDWriteTextFormat)> {
-    let family: Vec<u16> = settings.font_face.encode_utf16().chain(Some(0)).collect();
-    let make = |factor| -> windows::core::Result<IDWriteTextFormat> {
-        unsafe {
-            let format = write.CreateTextFormat(
-                PCWSTR(family.as_ptr()),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                settings.font_point * 96.0 / 72.0 * factor,
-                w!("zh-CN"),
-            )?;
-            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            Ok(format)
-        }
-    };
-    Ok((make(1.0)?, make(0.75)?))
-}
-
-fn color(rgb: u32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: ((rgb >> 16) & 255) as f32 / 255.0,
-        g: ((rgb >> 8) & 255) as f32 / 255.0,
-        b: (rgb & 255) as f32 / 255.0,
-        a: 1.0,
-    }
-}
-fn rect(r: Rect) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: r.x,
-        top: r.y,
-        right: r.x + r.width,
-        bottom: r.y + r.height,
-    }
-}
-
-fn place(
-    position: crate::protocol::model::PanelPosition,
-    anchor: Rect,
-    width: i32,
-    height: i32,
-    work: RECT,
-) -> (i32, i32) {
-    use crate::protocol::model::PanelPosition::*;
-    let right = (work.right - width).max(work.left);
-    let bottom = (work.bottom - height).max(work.top);
-    if position == Follow {
-        let below = anchor.y as i32
-            + if anchor.height > 0.0 {
-                anchor.height.ceil() as i32
-            } else {
-                20
-            };
-        let y = if below + height > work.bottom {
-            anchor.y as i32 - height
-        } else {
-            below
-        };
-        return (
-            (anchor.x as i32).clamp(work.left, right),
-            y.clamp(work.top, bottom),
-        );
-    }
-    let x = match position {
-        TopLeft | BottomLeft => work.left,
-        TopRight | BottomRight => right,
-        _ => work.left + (right - work.left) / 2,
-    };
-    let y = match position {
-        TopLeft | TopCenter | TopRight => work.top,
-        BottomLeft | BottomCenter | BottomRight => bottom,
-        _ => work.top + (bottom - work.top) / 2,
-    };
-    (x, y)
-}
-
-unsafe extern "system" fn window_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    wake: usize,
-    thread: usize,
-) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_PAINT => {
-                let mut paint = PAINTSTRUCT::default();
-                let _ = BeginPaint(hwnd, &mut paint);
-                let _ = EndPaint(hwnd, &paint);
-                let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(0), LPARAM(0));
-                return LRESULT(0);
-            }
-            WM_ERASEBKGND => return LRESULT(1),
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            WM_DPICHANGED | WM_DISPLAYCHANGE => {
-                let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(0), LPARAM(0));
-            }
-            WM_NCDESTROY => {
-                let _ = RemoveWindowSubclass(hwnd, Some(window_proc), wake);
-            }
-            _ => {}
-        }
-        DefSubclassProc(hwnd, msg, wp, lp)
     }
 }
 
@@ -637,6 +458,82 @@ mod tests {
     use crate::protocol::view::HostUiPort;
     use crate::transport::local::local_ui_link;
     use crate::ui::UiSession;
+    use crate::ui::render::UiRenderer;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsWindow, IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW, WM_APP,
+    };
+
+    struct TestShell {
+        view: Win10Backend,
+        renderer: Rc<RefCell<HwndDirect2DRenderer>>,
+    }
+
+    impl TestShell {
+        fn new(
+            settings: Settings,
+            thread: u32,
+            theme: u32,
+            repaint: u32,
+        ) -> Result<Self, Box<dyn std::error::Error>> {
+            let renderer = Rc::new(RefCell::new(HwndDirect2DRenderer::new(
+                &settings.font_face,
+                settings.font_point,
+                thread,
+                theme,
+                repaint,
+            )?));
+            let services = Win10Services::from_renderer(Rc::clone(&renderer));
+            let view = Win10Backend::new(settings, services)?;
+            Ok(Self { view, renderer })
+        }
+
+        fn configure(&mut self, settings: Settings) -> Result<(), Box<dyn std::error::Error>> {
+            Win10Backend::configure(&mut self.view, settings.clone())?;
+            self.renderer
+                .borrow_mut()
+                .configure(&settings.font_face, settings.font_point)?;
+            Ok(())
+        }
+    }
+
+    impl UiBackend for TestShell {
+        type Error = windows::core::Error;
+
+        fn name(&self) -> &'static str {
+            UiBackend::name(&self.view)
+        }
+
+        fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
+            UiBackend::update(&mut self.view, model)?;
+            if let Some(presentation) = UiBackend::render_presentation(&self.view) {
+                let scene = self.view.render_scene();
+                let mut renderer = self.renderer.borrow_mut();
+                scene.validate(renderer.capabilities()).map_err(|message| {
+                    windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), message)
+                })?;
+                UiRenderer::present(&mut *renderer, &scene, presentation)?;
+            } else {
+                self.renderer.borrow_mut().hide();
+            }
+            Ok(())
+        }
+
+        fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
+            UiBackend::handle_pointer(&mut self.view, event)
+        }
+
+        fn render_scene(&self) -> Option<RenderScene> {
+            UiBackend::render_scene(&self.view)
+        }
+
+        fn render_presentation(&self) -> Option<crate::ui::render::RenderPresentation> {
+            UiBackend::render_presentation(&self.view)
+        }
+
+        fn take_repaint_request(&mut self) -> bool {
+            UiBackend::take_repaint_request(&mut self.view)
+        }
+    }
 
     #[test]
     fn hidden_native_target_presents_models_and_roundtrips_press_highlight_release()
@@ -662,7 +559,7 @@ mod tests {
             let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
         }
         let thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-        let mut view = Win10Backend::new(
+        let shell = TestShell::new(
             Settings {
                 max_width: 200.0,
                 ..Default::default()
@@ -671,10 +568,10 @@ mod tests {
             WM_APP + 80,
             WM_APP + 81,
         )?;
-        view.suppress_show = true;
-        let hwnd = view.hwnd;
+        shell.renderer.borrow_mut().set_suppress_show(true);
+        let hwnd = shell.renderer.borrow().hwnd();
         let (mut host, link) = local_ui_link();
-        let mut session = UiSession::new(link, view);
+        let mut session = UiSession::new(link, shell);
         let mut model = UiModel {
             revision: 1,
             ..Default::default()
@@ -687,6 +584,7 @@ mod tests {
         });
         model.context.preedit = Text::new("ni hao");
         model.context.auxiliary = Text::new("辅助提示");
+        model.context.commit_preview = Some("你好".into());
         model.context.total_pages = 1;
         model.context.candidates = vec![
             Candidate {
@@ -702,11 +600,53 @@ mod tests {
         ];
         host.publish_model(model.clone()).unwrap();
         session.flush_ui().unwrap();
-        let view = session.ui().backend();
-        assert!(view.target.is_some());
+        let backend = session.ui().backend();
+        assert!(backend.renderer.borrow().has_target());
         assert!(!unsafe { IsWindowVisible(hwnd) }.as_bool());
+        let view = &backend.view;
         assert_eq!(view.layout.header, view.layout.row * 2.0);
         assert!(view.layout.width <= 200.0);
+        let mut scene = view.render_scene();
+        assert_eq!(scene.size.width, view.layout.width);
+        assert_eq!(scene.hit_regions.len(), view.layout.cells.len());
+        assert!(scene.nodes.iter().any(|node| matches!(
+            node,
+            crate::ui::render::SceneNode::Text { text, .. } if text == "你好😀"
+        )));
+        scene.nodes.insert(
+            0,
+            SceneNode::Shadow {
+                rect: Rect {
+                    x: 2.0,
+                    y: 2.0,
+                    width: 32.0,
+                    height: 18.0,
+                },
+                color: SceneColor {
+                    red: 0,
+                    green: 0,
+                    blue: 0,
+                    alpha: 100,
+                },
+                blur: 4.0,
+                offset: (1.0, 2.0),
+                corner_radius: 4.0,
+            },
+        );
+        let image_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resource/zh.ico")
+            .to_string_lossy()
+            .into_owned();
+        scene.nodes.push(SceneNode::Image {
+            rect: Rect {
+                x: 8.0,
+                y: 8.0,
+                width: 18.0,
+                height: 18.0,
+            },
+            resource: image_path.clone(),
+            opacity: 0.8,
+        });
         let cell = view
             .layout
             .cells
@@ -714,29 +654,29 @@ mod tests {
             .find(|c| c.hit == Hit::Candidate(1))
             .unwrap()
             .rect;
-        let x = view.origin.0 + ((cell.x + 3.0) * view.scale) as i32;
-        let y = view.origin.1 + ((cell.y + 3.0) * view.scale) as i32;
+        let (origin_x, origin_y) = view.window_origin();
+        let x = origin_x as i32 + ((cell.x + 3.0) * view.scale) as i32;
+        let y = origin_y as i32 + ((cell.y + 3.0) * view.scale) as i32;
+        let presentation = UiBackend::render_presentation(view).unwrap();
+        {
+            let mut renderer = session.ui_mut().backend_mut().renderer.borrow_mut();
+            scene.validate(renderer.capabilities()).unwrap();
+            UiRenderer::present(&mut *renderer, &scene, presentation)?;
+            assert!(renderer.has_image(&image_path));
+        }
         assert!(
-            session
+            !session
                 .handle_pointer(PointerEvent::LeftPress { x, y })
                 .unwrap()
         );
-        assert_eq!(
-            host.try_intent().unwrap().unwrap().action,
-            UiAction::HighlightCandidate(1)
-        );
-        model.context.highlighted = 1;
-        model.revision = 2;
-        host.publish_model(model.clone()).unwrap();
-        session.flush_ui().unwrap();
-        assert_eq!(session.ui().backend().interaction.pressed, Some(1));
+        assert_eq!(session.ui().backend().view.interaction.pressed, Some(1));
         assert!(
             session
                 .handle_pointer(PointerEvent::LeftRelease { x, y })
                 .unwrap()
         );
         let selected = host.try_intent().unwrap().unwrap();
-        assert_eq!(selected.revision, 2);
+        assert_eq!(selected.revision, 1);
         assert_eq!(selected.action, UiAction::SelectCandidate(1));
         session.flush_ui().unwrap();
 
@@ -748,10 +688,6 @@ mod tests {
         session
             .handle_pointer(PointerEvent::LeftRelease { x, y })
             .unwrap();
-        assert_eq!(
-            host.try_intent().unwrap().unwrap().action,
-            UiAction::HighlightCandidate(1)
-        );
         assert_eq!(
             host.try_intent().unwrap().unwrap().action,
             UiAction::SelectCandidate(1)
@@ -777,17 +713,40 @@ mod tests {
         session
             .handle_pointer(PointerEvent::LeftRelease { x, y })
             .unwrap();
-        assert_eq!(session.ui().backend().interaction.pressed, None);
+        assert_eq!(session.ui().backend().view.interaction.pressed, None);
         assert!(host.try_intent().unwrap().is_none());
         session.flush_ui().unwrap();
 
+        // Candidate/page mapping changes cancel an in-flight press.
+        session
+            .handle_pointer(PointerEvent::LeftPress { x, y })
+            .unwrap();
+        host.try_intent().unwrap();
+        model.context.page = 1;
+        model.revision = 4;
+        host.publish_model(model.clone()).unwrap();
+        session.flush_ui().unwrap();
+        assert_eq!(session.ui().backend().view.interaction.pressed, None);
+        session
+            .handle_pointer(PointerEvent::LeftRelease { x, y })
+            .unwrap();
+        assert!(host.try_intent().unwrap().is_none());
+        model.context.page = 0;
+        session.ui_mut().mark_dirty();
+        session.flush_ui().unwrap();
+
         // Target recreation and settings replacement while the HWND stays hidden.
-        session.ui_mut().backend_mut().target = None;
+        session
+            .ui_mut()
+            .backend_mut()
+            .renderer
+            .borrow_mut()
+            .clear_target();
         session.ui_mut().backend_mut().configure(Settings {
             theme: Theme::Dark,
             ..Default::default()
         })?;
-        let settings = session.ui().backend().settings.clone();
+        let settings = session.ui().backend().view.settings.clone();
         assert!(
             session
                 .ui_mut()
@@ -798,38 +757,18 @@ mod tests {
                 })
                 .is_err()
         );
-        assert_eq!(session.ui().backend().settings, settings);
+        assert_eq!(session.ui().backend().view.settings, settings);
         session.ui_mut().mark_dirty();
         session.flush_ui().unwrap();
-        assert!(session.ui().backend().target.is_some());
+        assert!(session.ui().backend().renderer.borrow().has_target());
         model.context = Default::default();
-        model.revision = 4;
+        model.revision = 5;
         host.publish_model(model).unwrap();
         session.flush_ui().unwrap();
-        assert!(!session.ui().backend().visible);
-        assert!(session.ui().backend().layout.cells.is_empty());
+        assert!(!session.ui().backend().view.visible);
+        assert!(session.ui().backend().view.layout.cells.is_empty());
         drop(session);
         assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
         Ok(())
-    }
-
-    #[test]
-    fn placement_respects_negative_work_area_and_fixed_positions() {
-        use crate::protocol::model::PanelPosition::*;
-        let work = RECT {
-            left: -1600,
-            top: -200,
-            right: -400,
-            bottom: 700,
-        };
-        let anchor = Rect {
-            x: -410.0,
-            y: 680.0,
-            width: 1.0,
-            height: 20.0,
-        };
-        assert_eq!(place(Follow, anchor, 200, 100, work), (-600, 580));
-        assert_eq!(place(Center, anchor, 200, 100, work), (-1100, 200));
-        assert_eq!(place(BottomRight, anchor, 200, 100, work), (-600, 600));
     }
 }

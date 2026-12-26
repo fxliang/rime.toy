@@ -85,6 +85,27 @@ pub struct UiIntent {
     pub action: UiAction,
 }
 
+/// Requests on the UI control plane. Backend-specific fields remain opaque to
+/// the host, but use a typed Protobuf Struct on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiControlRequest {
+    pub request_id: u64,
+    pub action: String,
+    pub backend: String,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiControlResponse {
+    pub request_id: u64,
+    pub success: bool,
+    pub backend: String,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub payload: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UiLinkError {
     pub message: String,
@@ -109,6 +130,14 @@ pub trait HostUiPort {
             message: "UI config reload unsupported".into(),
         })
     }
+    fn send_control(&mut self, _request: UiControlRequest) -> Result<(), UiLinkError> {
+        Err(UiLinkError {
+            message: "UI control plane unsupported".into(),
+        })
+    }
+    fn try_control_response(&mut self) -> Result<Option<UiControlResponse>, UiLinkError> {
+        Ok(None)
+    }
     fn publish_model(&mut self, model: UiModel) -> Result<(), UiLinkError>;
     fn try_intent(&mut self) -> Result<Option<UiIntent>, UiLinkError>;
 }
@@ -119,6 +148,14 @@ pub trait ViewHostPort {
     }
     fn take_config_reload(&mut self) -> Result<bool, UiLinkError> {
         Ok(false)
+    }
+    fn try_control_request(&mut self) -> Result<Option<UiControlRequest>, UiLinkError> {
+        Ok(None)
+    }
+    fn send_control_response(&mut self, _response: UiControlResponse) -> Result<(), UiLinkError> {
+        Err(UiLinkError {
+            message: "UI control plane unsupported".into(),
+        })
     }
     fn try_model(&mut self) -> Result<Option<UiModel>, UiLinkError>;
     fn send_intent(&mut self, intent: UiIntent) -> Result<(), UiLinkError>;

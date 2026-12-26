@@ -7,6 +7,7 @@ use crate::ui::{PointerEvent, UiAction, UiBackend};
 use serde::Deserialize;
 use std::io;
 pub use windows::Win10Backend;
+pub(crate) use windows::Win10Services;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -191,7 +192,7 @@ impl Interaction {
                 match hit? {
                     Hit::Candidate(i) => {
                         self.pressed = Some(i);
-                        Some(UiAction::HighlightCandidate(i))
+                        None
                     }
                     Hit::Previous => Some(UiAction::ScrollCandidates { down: false }),
                     Hit::Next => Some(UiAction::ScrollCandidates { down: true }),
@@ -250,10 +251,7 @@ mod tests {
         let mut state = Interaction::default();
         let press = PointerEvent::LeftPress { x: 0, y: 0 };
         let release = PointerEvent::LeftRelease { x: 0, y: 0 };
-        assert_eq!(
-            state.handle(press, Some(Hit::Candidate(0)), &model),
-            Some(UiAction::HighlightCandidate(0))
-        );
+        assert_eq!(state.handle(press, Some(Hit::Candidate(0)), &model), None);
         assert_eq!(
             state.handle(release, Some(Hit::Candidate(0)), &model),
             Some(UiAction::SelectCandidate(0))

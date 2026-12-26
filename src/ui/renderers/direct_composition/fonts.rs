@@ -228,7 +228,7 @@ mod tests {
                 .configure(&factory, std::slice::from_ref(&path))
                 .unwrap();
             let format_for = |chain: &str, collection: Option<&IDWriteFontCollection>, vertical| {
-                let faces = super::super::super::settings::parse_font_faces(chain).unwrap();
+                let faces = crate::ui::renderers::text::parse_font_faces(chain).unwrap();
                 create_text_format_with_collection(&factory, &faces, 24., vertical, collection)
                     .unwrap()
             };

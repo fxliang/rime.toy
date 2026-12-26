@@ -130,6 +130,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 deployer: Some(deployer),
                 watched_deploy: Default::default(),
                 system_ime: Default::default(),
+                ui_backend: "legacy".into(),
             })
         })
     });
@@ -167,6 +168,22 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
         std::time::Duration::from_millis(200),
     )?;
     let ui_config_path = root.join("rime.toy.ui.toml");
+    RUNTIME.with(|runtime| {
+        if let Some(runtime) = runtime.borrow_mut().as_mut() {
+            if let Err(error) =
+                runtime
+                    .host
+                    .send_ui_control(crate::protocol::view::UiControlRequest {
+                        request_id: 1,
+                        action: "get_active_backend".into(),
+                        backend: String::new(),
+                        payload: None,
+                    })
+            {
+                startup::event(format_args!("UI BACKEND QUERY ERROR {error}"));
+            }
+        }
+    });
     let mut reload_deadline = None;
     let mut host_reload_deadline = None;
     RUNTIME.with(|runtime| runtime.borrow_mut().as_mut().unwrap().schedule_refresh());
@@ -194,7 +211,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             let snapshot = RUNTIME.with(|runtime| {
                 let mut runtime = runtime.borrow_mut();
                 let runtime = runtime.as_mut()?;
-                Some((runtime.tray.hwnd(), runtime.menu_snapshot(&ui_config_path)))
+                Some((runtime.tray.hwnd(), runtime.menu_snapshot()))
             });
             if let Some((hwnd, snapshot)) = snapshot {
                 let result = tray::show_menu(hwnd, &snapshot);
@@ -207,12 +224,9 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                         match result {
                             Ok(Some(command)) => {
                                 startup::event(format_args!("TRAY COMMAND {command:?}"));
-                                if let Err(error) = runtime.execute_menu(
-                                    command,
-                                    &config_path,
-                                    &ui_config_path,
-                                    &mut watcher,
-                                ) {
+                                if let Err(error) =
+                                    runtime.execute_menu(command, &config_path, &mut watcher)
+                                {
                                     startup::event(format_args!("TRAY COMMAND ERROR {error}"));
                                 }
                             }
@@ -231,7 +245,6 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                     if let Err(error) = runtime.execute_menu(
                         super::tray_menu::Command::ToggleAscii,
                         &config_path,
-                        &ui_config_path,
                         &mut watcher,
                     ) {
                         startup::event(format_args!("TRAY ASCII ERROR {error}"));
@@ -246,6 +259,36 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 let mut runtime = runtime.borrow_mut();
                 if let Some(runtime) = runtime.as_mut() {
                     runtime.refresh_posted = false;
+                    loop {
+                        match runtime.host.try_ui_control_response() {
+                            Ok(Some(response)) => {
+                                if response.success {
+                                    if !response.backend.is_empty() {
+                                        runtime.ui_backend = response.backend.clone();
+                                    }
+                                    startup::event(format_args!(
+                                        "UI CONTROL OK id={} backend={}",
+                                        response.request_id, response.backend
+                                    ));
+                                } else {
+                                    if !response.backend.is_empty() {
+                                        runtime.ui_backend = response.backend.clone();
+                                    }
+                                    startup::event(format_args!(
+                                        "UI CONTROL ERROR id={} backend={} error={}",
+                                        response.request_id,
+                                        response.backend,
+                                        response.error.unwrap_or_else(|| "unknown error".into())
+                                    ));
+                                }
+                            }
+                            Ok(None) => break,
+                            Err(error) => {
+                                startup::event(format_args!("UI CONTROL RESPONSE ERROR {error}"));
+                                break;
+                            }
+                        }
+                    }
                     runtime
                         .system_ime
                         .refresh(runtime.host.enabled() && !runtime.host.is_redeploying());

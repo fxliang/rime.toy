@@ -3,7 +3,10 @@
 pub mod backends;
 pub mod config;
 mod controller;
+pub mod render;
+pub mod renderers;
 mod session;
+pub mod settings;
 pub(crate) mod theme;
 
 pub use crate::protocol::view::UiAction;
@@ -13,13 +16,16 @@ pub use session::{UiSession, UiSessionError};
 use crate::protocol::model::UiModel;
 use serde::{Deserialize, Serialize};
 
-/// A candidate-window implementation. Layout, styling, and rendering are owned
-/// by each backend; custom backends receive only the engine's UI-neutral model.
+/// A candidate-window behavior implementation. Backends own semantic layout and
+/// hit testing; the UI shell owns the renderer and presents the returned scene.
 pub trait UiBackend {
     type Error;
 
     fn name(&self) -> &'static str;
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error>;
+    fn repaint(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
     /// Mapping of the last successfully presented surface. No styles cross IPC.
     fn navigation_map(&self) -> crate::protocol::view::NavigationMap {
         Default::default()
@@ -30,6 +36,13 @@ pub trait UiBackend {
     /// Local interaction changed presentation without an engine action.
     fn take_repaint_request(&mut self) -> bool {
         false
+    }
+    /// The platform-neutral scene produced by the backend layout.
+    fn render_scene(&self) -> Option<render::RenderScene> {
+        None
+    }
+    fn render_presentation(&self) -> Option<render::RenderPresentation> {
+        None
     }
 }
 

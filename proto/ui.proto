@@ -1,6 +1,8 @@
 syntax = "proto3";
 package rime.toy.ui.v1;
 
+import "google/protobuf/struct.proto";
+
 // UI-only production contract. Input/TSF/AI domains are not assigned here.
 // Never reuse tags or change field units. Unknown required capabilities reject.
 message Frame {
@@ -16,9 +18,24 @@ message Frame {
     Empty reload_config = 23;
     Empty shutdown = 24;
     Empty request_snapshot = 25;
+    ControlRequest control_request = 26;
+    ControlResponse control_response = 27;
   }
 }
 message Empty {}
+message ControlRequest {
+  uint64 request_id = 1;
+  string action = 2;
+  string backend = 3;
+  google.protobuf.Struct payload = 4;
+}
+message ControlResponse {
+  uint64 request_id = 1;
+  bool success = 2;
+  string backend = 3;
+  string error = 4;
+  google.protobuf.Struct payload = 5;
+}
 enum Role { ROLE_UNSPECIFIED = 0; ROLE_HOST = 1; ROLE_UI = 2; }
 // Capability 1: the complete UTF-8 UI snapshot/action contract in this file.
 // Capability 0 is invalid. Future capabilities are independently negotiated.

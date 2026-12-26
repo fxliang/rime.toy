@@ -2,7 +2,9 @@
 //! No engine port, physical key events, consumed result, or commit lives here.
 
 use super::{PointerEvent, UiAction, UiBackend, UiController};
-use crate::protocol::view::{UiIntent, UiLinkError, UiPresentation, ViewHostPort};
+use crate::protocol::view::{
+    UiControlRequest, UiControlResponse, UiIntent, UiLinkError, UiPresentation, ViewHostPort,
+};
 
 #[derive(Debug)]
 pub enum UiSessionError<E> {
@@ -116,6 +118,15 @@ pub struct UiSession<T: ViewHostPort, B: UiBackend> {
 impl<T: ViewHostPort, B: UiBackend> UiSession<T, B> {
     pub fn take_config_reload(&mut self) -> Result<bool, UiLinkError> {
         self.link.take_config_reload()
+    }
+    pub fn try_control_request(&mut self) -> Result<Option<UiControlRequest>, UiLinkError> {
+        self.link.try_control_request()
+    }
+    pub fn send_control_response(
+        &mut self,
+        response: UiControlResponse,
+    ) -> Result<(), UiLinkError> {
+        self.link.send_control_response(response)
     }
     pub fn new(link: T, backend: B) -> Self {
         Self {

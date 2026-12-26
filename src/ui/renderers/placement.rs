@@ -1,9 +1,9 @@
-//! 候选窗尺寸与工作区约束仅由 backend 处理。
+//! Shared Windows candidate-window placement and legacy sticky-anchor state.
 use crate::protocol::model::Rect;
 
 const POINT_ANCHOR_OFFSET: f32 = 20.0;
 
-pub(super) fn place_position(
+pub(crate) fn place_position(
     position: crate::protocol::model::PanelPosition,
     anchor: Rect,
     size: (f32, f32),
@@ -32,17 +32,17 @@ pub(super) fn place_position(
 /// Sticky tracks the input anchor, never the already placed candidate window.
 /// Coordinates and the legacy 50px release threshold are physical pixels.
 #[derive(Clone, Default)]
-pub(super) struct Sticky {
+pub(crate) struct Sticky {
     previous: Option<(Rect, Rect, f32)>,
     above: bool,
 }
 
 impl Sticky {
-    pub(super) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
 
-    pub(super) fn update(
+    pub(crate) fn update(
         &mut self,
         anchor: Rect,
         height: f32,

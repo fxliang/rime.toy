@@ -5,16 +5,14 @@ use rime_toy::protocol::model::{Candidate, Rect, UiModel};
 use rime_toy::protocol::view::{HostUiPort, UiAction};
 use rime_toy::transport::local::local_ui_link;
 use rime_toy::ui::backends::legacy::{
-    CompositionSurfaceConfig, DirectCompositionHost, Frame, LegacyBackend,
-    TextFlow, TextMetrics, settings::FontFace,
+    LegacyBackend, LegacyLayoutServices, TextFlow, TextMetrics, settings::FontFace,
 };
 use rime_toy::ui::{PointerEvent, UiBackend, UiSession};
 
 #[derive(Default)]
-struct Surface(Option<Frame>);
-impl DirectCompositionHost for Surface {
+struct Surface;
+impl LegacyLayoutServices for Surface {
     type Error = std::convert::Infallible;
-    type Layout = ();
     fn measure_text(&self, text: &str, _: &[FontFace], _: f32, _: TextFlow) -> Result<TextMetrics, Self::Error> {
         Ok(TextMetrics { extent: (text.chars().count() as f32 * 12., 20.),
             baseline: 16., line_count: 1, ..Default::default() })
@@ -22,9 +20,6 @@ impl DirectCompositionHost for Surface {
     fn set_input_position(&mut self, _: Rect) {}
     fn window_origin(&self) -> (f32, f32) { (0., 0.) }
     fn work_area(&self) -> Rect { Rect { width: 1000., height: 800., ..Default::default() } }
-    fn present_frame(&mut self, frame: &Frame, _: CompositionSurfaceConfig) -> Result<(), Self::Error> {
-        self.0 = Some(frame.clone()); Ok(())
-    }
     fn set_visible(&mut self, _: bool) -> Result<(), Self::Error> { Ok(()) }
 }
 fn model() -> UiModel {
@@ -34,13 +29,20 @@ fn model() -> UiModel {
     m
 }
 fn point(backend: &LegacyBackend<Surface>) -> (i32, i32) {
-    let rect = backend.host().0.as_ref().unwrap().candidate_hits[0].1;
+    let rect = backend
+        .render_scene()
+        .unwrap()
+        .hit_regions
+        .into_iter()
+        .find(|hit| hit.id == "candidate:0")
+        .unwrap()
+        .rect;
     ((rect.x + rect.width / 2.) as i32, (rect.y + rect.height / 2.) as i32)
 }
 #[test]
 fn release_before_local_repaint_should_still_select() {
     let (mut host, view) = local_ui_link();
-    let mut session = UiSession::new(view, LegacyBackend::new(Surface::default()));
+    let mut session = UiSession::new(view, LegacyBackend::new(Surface));
     host.publish_model(model()).unwrap();
     session.flush_ui().unwrap();
     let (x,y) = point(session.ui().backend());
@@ -52,7 +54,7 @@ fn release_before_local_repaint_should_still_select() {
 #[test]
 fn cancel_before_local_repaint_should_clear_press() {
     let (mut host, view) = local_ui_link();
-    let mut session = UiSession::new(view, LegacyBackend::new(Surface::default()));
+    let mut session = UiSession::new(view, LegacyBackend::new(Surface));
     host.publish_model(model()).unwrap();
     session.flush_ui().unwrap();
     let (x,y) = point(session.ui().backend());
@@ -65,7 +67,7 @@ fn cancel_before_local_repaint_should_clear_press() {
 }
 #[test]
 fn editing_composition_should_invalidate_old_press_even_if_candidates_match() {
-    let mut backend = LegacyBackend::new(Surface::default());
+    let mut backend = LegacyBackend::new(Surface);
     let mut m = model();
     backend.update(&m).unwrap();
     let (x,y) = point(&backend);
@@ -77,7 +79,7 @@ fn editing_composition_should_invalidate_old_press_even_if_candidates_match() {
 }
 #[test]
 fn wheel_on_preedit_should_navigate_as_original_panel_did() {
-    let mut backend = LegacyBackend::new(Surface::default());
+    let mut backend = LegacyBackend::new(Surface);
     backend.update(&model()).unwrap();
     let (x,y) = (13,13); // Inside the preedit line, above the candidate row.
     assert_eq!(backend.handle_pointer(PointerEvent::Wheel { x,y,delta:-120 }),

@@ -1,8 +1,8 @@
 //! Experimental Rust implementation of rime.toy's UI boundary.
 //!
-//! Input-engine state crosses a backend-neutral UI interface. Each backend owns
-//! its own style, layout, and renderer. The current legacy backend uses
-//! DirectComposition; Rune/WASM are possible avenues, with no committed direction.
+//! Input-engine state crosses a backend-neutral UI interface. Backends own
+//! style, layout, hit testing and scene construction; the UI shell owns the
+//! renderer. Rune/WASM are possible avenues, with no committed direction.
 
 #[cfg(not(windows))]
 compile_error!("rime.toy is a Windows-only application");

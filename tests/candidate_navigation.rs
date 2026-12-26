@@ -8,9 +8,9 @@ use rime_toy::protocol::view::{UiAction, UiIntent, ViewHostPort};
 use rime_toy::rime::{LocalRimePort, RimeEngine};
 use rime_toy::transport::local::local_ui_link;
 use rime_toy::ui::backends::legacy::{
-    CompositionSurfaceConfig, DirectCompositionHost, Frame, LegacyBackend, TextFlow, TextMetrics,
-    settings::{BackendSettings, FontFace},
+    LegacyBackend, LegacyLayoutServices, TextFlow, TextMetrics, settings::BackendSettings,
 };
+use rime_toy::ui::render::SceneNode;
 use rime_toy::ui::{UiBackend, UiSession};
 use std::{fs, path::PathBuf};
 
@@ -242,8 +242,16 @@ translator:
             .map(NavigationKey::Up),
         NavigationKey::Down
     );
-    let frame = session.ui().backend().host().0.as_ref().unwrap();
-    assert!(frame.candidate_hits[0].1.y > frame.candidate_hits[1].1.y);
+    let scene = session.ui().backend().render_scene().unwrap();
+    let candidate_rect = |index| {
+        scene
+            .hit_regions
+            .iter()
+            .find(|hit| hit.id == format!("candidate:{index}"))
+            .unwrap()
+            .rect
+    };
+    assert!(candidate_rect(0).y > candidate_rect(1).y);
     for (keysym, expected) in [
         (0xff52, (0, 1)),
         (0xff52, (0, 2)),
@@ -299,47 +307,37 @@ translator:
     session.ui_mut().mark_dirty();
     session.flush_ui().unwrap();
     assert_eq!(session.ui().model(), &snapshot);
-    assert!(session.ui().backend().host().0.as_ref().unwrap().commands.iter().any(|command|
-        matches!(command, rime_toy::ui::backends::legacy::DrawCommand::Text { value, .. }
-            if value.contains('['))));
+    assert!(
+        session
+            .ui()
+            .backend()
+            .render_scene()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|node| matches!(node, SceneNode::Text { text, .. } if text.contains('[')))
+    );
 
     // A physical press highlights without commit; the matching release selects
     // using the newly presented engine revision after the highlight roundtrip.
     let rect = session
         .ui()
         .backend()
-        .host()
-        .0
-        .as_ref()
+        .render_scene()
         .unwrap()
-        .candidate_hits[2]
-        .1;
+        .hit_regions
+        .iter()
+        .find(|hit| hit.id == "candidate:2")
+        .unwrap()
+        .rect;
     let (x, y) = (
         (100.0 + rect.x + rect.width / 2.0) as i32,
         (100.0 + rect.y + rect.height / 2.0) as i32,
     );
     assert!(
-        session
+        !session
             .handle_pointer(rime_toy::ui::PointerEvent::LeftPress { x, y })
             .unwrap()
-    );
-    let press = host.process_ui_action().unwrap().unwrap();
-    assert!(press.commit.is_none());
-    assert_eq!(host.model().context.highlighted, 2);
-    host.publish_model().unwrap();
-    session.flush_ui().unwrap();
-    let rect = session
-        .ui()
-        .backend()
-        .host()
-        .0
-        .as_ref()
-        .unwrap()
-        .candidate_hits[2]
-        .1;
-    let (x, y) = (
-        (100.0 + rect.x + rect.width / 2.0) as i32,
-        (100.0 + rect.y + rect.height / 2.0) as i32,
     );
     assert!(
         session
@@ -353,14 +351,13 @@ translator:
 }
 
 #[derive(Default)]
-struct NavigationHost(Option<Frame>);
-impl DirectCompositionHost for NavigationHost {
+struct NavigationHost;
+impl LegacyLayoutServices for NavigationHost {
     type Error = std::convert::Infallible;
-    type Layout = ();
     fn measure_text(
         &self,
         text: &str,
-        _: &[FontFace],
+        _: &[rime_toy::ui::backends::legacy::settings::FontFace],
         _: f32,
         _: TextFlow,
     ) -> Result<TextMetrics, Self::Error> {
@@ -381,14 +378,6 @@ impl DirectCompositionHost for NavigationHost {
     fn window_origin(&self) -> (f32, f32) {
         (100.0, 100.0)
     }
-    fn present_frame(
-        &mut self,
-        frame: &Frame,
-        _: CompositionSurfaceConfig,
-    ) -> Result<(), Self::Error> {
-        self.0 = Some(frame.clone());
-        Ok(())
-    }
     fn set_input_position(&mut self, _: Rect) {}
     fn set_visible(&mut self, _: bool) -> Result<(), Self::Error> {
         Ok(())
@@ -398,13 +387,12 @@ impl DirectCompositionHost for NavigationHost {
 /// No HWND, global hook or desktop effects. A hidden composition must skip
 /// measuring/presenting entirely, both while typing and after keyboard commit.
 struct HiddenHost;
-impl DirectCompositionHost for HiddenHost {
+impl LegacyLayoutServices for HiddenHost {
     type Error = std::convert::Infallible;
-    type Layout = ();
     fn measure_text(
         &self,
         _: &str,
-        _: &[FontFace],
+        _: &[rime_toy::ui::backends::legacy::settings::FontFace],
         _: f32,
         _: TextFlow,
     ) -> Result<TextMetrics, Self::Error> {
@@ -415,9 +403,6 @@ impl DirectCompositionHost for HiddenHost {
     }
     fn window_origin(&self) -> (f32, f32) {
         (0.0, 0.0)
-    }
-    fn present_frame(&mut self, _: &Frame, _: CompositionSurfaceConfig) -> Result<(), Self::Error> {
-        panic!("hidden composition must not present a frame")
     }
     fn set_input_position(&mut self, _: Rect) {}
     fn set_visible(&mut self, visible: bool) -> Result<(), Self::Error> {

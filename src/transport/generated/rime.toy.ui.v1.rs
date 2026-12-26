@@ -7,7 +7,7 @@ pub struct Frame {
     pub protocol_version: u32,
     #[prost(uint64, tag = "2")]
     pub connection_epoch: u64,
-    #[prost(oneof = "frame::Body", tags = "10, 11, 12, 20, 21, 22, 23, 24, 25")]
+    #[prost(oneof = "frame::Body", tags = "10, 11, 12, 20, 21, 22, 23, 24, 25, 26, 27")]
     pub body: ::core::option::Option<frame::Body>,
 }
 /// Nested message and enum types in `Frame`.
@@ -32,10 +32,38 @@ pub mod frame {
         Shutdown(super::Empty),
         #[prost(message, tag = "25")]
         RequestSnapshot(super::Empty),
+        #[prost(message, tag = "26")]
+        ControlRequest(super::ControlRequest),
+        #[prost(message, tag = "27")]
+        ControlResponse(super::ControlResponse),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Empty {}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ControlRequest {
+    #[prost(uint64, tag = "1")]
+    pub request_id: u64,
+    #[prost(string, tag = "2")]
+    pub action: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub backend: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "4")]
+    pub payload: ::core::option::Option<::prost_types::Struct>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ControlResponse {
+    #[prost(uint64, tag = "1")]
+    pub request_id: u64,
+    #[prost(bool, tag = "2")]
+    pub success: bool,
+    #[prost(string, tag = "3")]
+    pub backend: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub error: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "5")]
+    pub payload: ::core::option::Option<::prost_types::Struct>,
+}
 /// Capability 1: the complete UTF-8 UI snapshot/action contract in this file.
 /// Capability 0 is invalid. Future capabilities are independently negotiated.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

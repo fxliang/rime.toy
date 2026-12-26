@@ -6,7 +6,9 @@ use crate::protocol::model::{Rect, UiModel};
 use crate::protocol::rime::{
     RedeployState, RimeNotification, RimePort, RimePortError, RimeRequest, RimeResponse, RimeUpdate,
 };
-use crate::protocol::view::{HostUiPort, UiAction, UiLinkError};
+use crate::protocol::view::{
+    HostUiPort, UiAction, UiControlRequest, UiControlResponse, UiLinkError,
+};
 use std::time::Instant;
 
 #[derive(Debug)]
@@ -81,6 +83,12 @@ impl<P: RimePort, T: HostUiPort> AppHost<P, T> {
     pub fn reload_ui_config(&mut self) -> Result<(), UiLinkError> {
         self.navigation.invalidate(self.model.revision);
         self.ui_port.reload_config()
+    }
+    pub fn send_ui_control(&mut self, request: UiControlRequest) -> Result<(), UiLinkError> {
+        self.ui_port.send_control(request)
+    }
+    pub fn try_ui_control_response(&mut self) -> Result<Option<UiControlResponse>, UiLinkError> {
+        self.ui_port.try_control_response()
     }
 
     pub fn replace_ui_port(&mut self, port: T) {

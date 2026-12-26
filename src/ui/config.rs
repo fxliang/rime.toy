@@ -64,6 +64,83 @@ impl LegacyConfig {
 }
 
 impl UiConfig {
+    pub fn backend_settings(path: &Path, backend: &str) -> io::Result<serde_json::Value> {
+        if !matches!(backend, "legacy" | "win10") {
+            return Err(invalid(format!("unsupported UI backend: {backend}")));
+        }
+        let config = Self::load(path)?;
+        let value = config
+            .backends
+            .get(backend)
+            .cloned()
+            .unwrap_or_else(|| toml::Value::Table(Default::default()));
+        serde_json::to_value(value).map_err(invalid)
+    }
+
+    pub fn apply_backend_settings(
+        path: &Path,
+        backend: &str,
+        patch: &serde_json::Value,
+    ) -> io::Result<()> {
+        if !matches!(backend, "legacy" | "win10") {
+            return Err(invalid(format!("unsupported UI backend: {backend}")));
+        }
+        let original = fs::read_to_string(path).unwrap_or_default();
+        let mut document: toml::Table = if original.is_empty() {
+            toml::Table::new()
+        } else {
+            toml::from_str(&original).map_err(invalid)?
+        };
+        let table = document
+            .entry("backends")
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+            .as_table_mut()
+            .ok_or_else(|| invalid("backends must be a table"))?;
+        let target = table
+            .entry(backend)
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+            .as_table_mut()
+            .ok_or_else(|| invalid(format!("backends.{backend} must be a table")))?;
+        let patch = patch
+            .as_object()
+            .ok_or_else(|| invalid("backend settings patch must be an object"))?;
+        for (key, value) in patch {
+            let value = toml::Value::try_from(value).map_err(invalid)?;
+            set_dotted_value(target, key, value)?;
+        }
+        let text = toml::to_string_pretty(&document).map_err(invalid)?;
+        fs::write(path, &text)?;
+        if let Err(error) = Self::load_backend(path, true).map(|_| ()) {
+            if original.is_empty() {
+                let _ = fs::remove_file(path);
+            } else {
+                let _ = fs::write(path, original);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn save_backend_selection(path: &Path, backend: &str) -> io::Result<()> {
+        if !matches!(backend, "legacy" | "win10") {
+            return Err(invalid(format!(
+                "unsupported UI backend: {backend} (available: legacy, win10)"
+            )));
+        }
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(error),
+        };
+        let mut document: toml::Table = if text.is_empty() {
+            toml::Table::new()
+        } else {
+            toml::from_str(&text).map_err(invalid)?
+        };
+        document.insert("backend".into(), backend.into());
+        fs::write(path, toml::to_string_pretty(&document).map_err(invalid)?)
+    }
+
     pub fn load_backend(path: &Path, reload: bool) -> io::Result<BackendConfig> {
         let config: Self = if reload {
             let text = fs::read_to_string(path).map_err(|e| with_path(path, e))?;
@@ -276,6 +353,23 @@ impl UiConfig {
     }
 }
 
+fn set_dotted_value(table: &mut toml::Table, key: &str, value: toml::Value) -> io::Result<()> {
+    let parts: Vec<_> = key.split('.').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return Err(invalid("empty backend setting key"));
+    }
+    let mut current = table;
+    for part in &parts[..parts.len() - 1] {
+        current = current
+            .entry(*part)
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+            .as_table_mut()
+            .ok_or_else(|| invalid(format!("backend setting parent is not a table: {key}")))?;
+    }
+    current.insert(parts[parts.len() - 1].into(), value);
+    Ok(())
+}
+
 fn merge(base: &mut toml::Value, patch: toml::Value) {
     match (base, patch) {
         (toml::Value::Table(base), toml::Value::Table(patch)) => {
@@ -340,6 +434,41 @@ mod tests {
                 .unwrap()
                 .to_string()
                 .contains("available: legacy, win10")
+        );
+    }
+
+    #[test]
+    fn backend_settings_patch_preserves_other_backends_and_validates_reload() {
+        let file = crate::test_support::SignalFile::new("backend-settings");
+        let path = file.path();
+        std::fs::write(
+            path,
+            "backend='win10'\n[backends.win10]\nfont_point=14\n[backends.legacy.style]\nfont_point=20\n",
+        )
+        .unwrap();
+        let value = UiConfig::backend_settings(path, "win10").unwrap();
+        assert_eq!(value["font_point"], 14.0);
+        UiConfig::apply_backend_settings(
+            path,
+            "win10",
+            &serde_json::json!({"font_point": 18.0, "theme": "dark"}),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.contains("font_point = 18"));
+        assert!(text.contains("theme = \"dark\""));
+        assert!(text.contains("[backends.legacy.style]"));
+        assert!(
+            UiConfig::apply_backend_settings(
+                path,
+                "win10",
+                &serde_json::json!({"font_point": 0.0}),
+            )
+            .is_err()
+        );
+        assert_eq!(
+            UiConfig::backend_settings(path, "win10").unwrap()["font_point"],
+            18.0
         );
     }
 

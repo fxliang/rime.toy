@@ -2,6 +2,21 @@
 
 更新日期：2026-12-25。本文是新 session 的接续入口，完成每批迁移后同步维护。
 
+2026-12-25 backend/renderer 解耦收口：UI shell 现在为活动 backend 单独持有
+`UiRenderer`，并在 backend 只返回 `RenderScene` + `RenderPresentation` 后统一执行
+能力校验、窗口呈现和隐藏。legacy 通过 `WindowsLegacyServices` 仅获得精确
+DirectWrite 测量、锚点/可见性和窗口资源辅助；`LegacyBackend` 与 services 不再持有
+Frame、DrawCommand 或旧绘制入口，能力不满足时由 renderer 边界直接报错。win10
+同样通过 `Win10Services` 只获取测量与监视器环境，生产/测试 backend 均不持有
+renderer，也不再保留测试专用自呈现分支；两个 backend 共享 shell renderer 与
+`UiRenderer` 契约。具体 renderer 已上提到 `src/ui/renderers/`，按渲染技术命名
+为 `DirectCompositionRenderer` / `HwndDirect2DRenderer`，共享 Windows 文本与定位原语，
+不再带有 `Win10` 或 `Host` 风格命名。未改 IPC。x64 `scripts/test.ps1 -Target
+x86_64-pc-windows-msvc` 通过（153 项通过、6 项忽略，含 3 项真实 librime
+集成测试）；x64 host/UI Release 构建和
+`scripts/test-ui-protocol.ps1 -Targets x86_64-pc-windows-msvc`（含 legacy/win10
+standalone smoke）通过；本批仍未做真实桌面像素、设备丢失和跨 DPI 验收。
+
 2026-12-25 IPC 基建接续：host↔UI 默认连接迁移为 [Protobuf v1](ipc-ui-v1.md)，
 采用独立生产 `proto/ui.proto` 和生成器；版本/角色/能力握手、OS PID 与 owner DACL、
 每次连接 epoch 校验、自动最新快照、配置重载/展示反馈及现有候选动作均已接入。
@@ -21,7 +36,73 @@
 本批新增托盘 `UI backend` 子菜单，持久化 `rime.toy.ui.toml` 的 `backend` 字段并
 通过 UI 配置重载切换，断线时回退到现有 UI 重启流程；配置保存、未知 backend
 拒绝和菜单选中状态回归通过。
+本批将 backend 控制从 Host 文件操作迁移到 UI control plane：Host 通过 named pipe
+发送 backend 控制请求，UI 负责配置写入、校验和 backend 重建，并返回结果；同时
+加入 legacy/win10 的设置 schema、值读取和 patch 应用接口；控制 payload 已从
+JSON 字节串迁移为 `google.protobuf.Struct`，仅在 UI 端边界转换为 settings value。
+设置窗口和真实预览
+暂不绑定具体 UI 框架，待比较 GPUI/Slint/egui 等方案后实现。
+新增平台无关的 `RenderScene` / `UiRenderer` 契约和 renderer capability 描述；
+现有 legacy/win10 绘制仍保持兼容路径，尚未宣称已完成 backend 与 renderer 的生产拆分。
+win10 已从现有布局结果生成 scene（候选文本、header、选中/hover 背景和命中区域），
+并以原生绘制回归测试核对 scene 的尺寸和候选节点；Direct2D 仍是当前实际 renderer。
+本批继续推进 backend/renderer 拆分：win10 的 Direct2D renderer 现在直接消费
+`RenderScene`，并通过 `UiRenderer` 提供测量、能力和呈现接口；legacy 保留精确的
+DirectComposition 绘制路径，同时把既有 `Frame/DrawCommand` 转成等价 scene，供
+统一 renderer 契约、调试和后续迁移使用。legacy 尚未切换到 scene 绘制，避免破坏
+竖排、字体 fallback、选区、阴影和图标等兼容语义。
+`RenderScene::validate` 已成为 renderer 边界检查：校验尺寸、文本、几何、命中区和
+能力声明，禁止不支持的 image/shadow 节点静默进入 renderer。当前批次完成了能力接口
+和基础节点表达；legacy 的 Frame 适配现在也保留状态图标为 image 节点，尚未完成
+legacy 的生产绘制切换。
+win10 renderer 现在递归消费 `Clip` 节点并使用 Direct2D clip stack，裁剪中的文字、
+描边和嵌套节点不再退化为仅绘制填充矩形；`RendererCapabilities.clipping` 也纳入
+scene 边界校验。该改动仍未改变 legacy 的生产绘制路径。
+本批 win10 renderer 已实际绘制 `Shadow`（以 3σ 范围的多层半透明圆角形状近似软阴影）
+和 `Image`（WIC 解码文件路径、PBGRA 转换、D2D bitmap 绘制与缓存）；D2D target
+重建时清空 bitmap cache。隐藏原生窗口回归测试使用仓库 ICO 与 shadow scene 通过真实
+renderer 呈现。Win10 backend 当前尚未从自身布局生成图标/阴影节点；此验证覆盖 renderer
+能力而非默认候选栏外观。legacy 全面生产切换和桌面像素验收仍未完成。
+修复 win10 非高亮候选点击需多次点击才提交：librime 高亮响应会同时刷新
+`commit_preview` 等临时字段，win10 之前按整个 context/status 差异清空交互状态，
+导致按下后的高亮响应取消按压、释放不提交。现在仅在候选/页映射、应用、方案、
+锚点或面板位置变化时取消按压，高亮响应保留按压；更新原生隐藏窗口回归测试，
+覆盖按下→高亮并变化 `commit_preview`→释放提交，以及页变化取消按压。未做桌面验收。
 根目录运行 EXE、用户 TOML、词库未覆盖；真实输入、两个 backend 的显示/点击/重载与 UI 重启仍待桌面验收。
+本批继续 legacy scene 生产迁移：布局阶段直接构造 `RenderScene` 节点、文字语义、命中区
+和尺寸，不再存在 Frame→scene 适配。生产 scene 路径既不构造 Frame 命令列表，也不保留
+legacy DirectWrite 布局缓存；只有 scene 校验失败或 host 未接受 scene 时才重新布局、
+构造兼容 Frame 并走旧绘制。`Frame` 现在只作兼容回退和旧测试输入。scene host 接口只收
+`RenderScene` 与窗口呈现元数据，不再收 Frame；host 同时声明 renderer capabilities，
+backend 用 host 声明的能力验证 scene，而不使用 Windows 硬编码。新增测试确认缺少
+shadow 能力时 scene 不会送入 host 而会回退 Frame；Windows host 声明全部 legacy 能力。
+Windows host 的 scene renderer 直接绘制
+FillRect、StrokeRect、Shadow、Text、Image 和 Clip，使用 scene 颜色与图元，不再把
+SceneNode 转回 DrawCommand；旧 DrawCommand 绘制仅保留在未迁移兼容回退路径。
+scene 保留文字方向/折行、字体回退范围、字重/字形、行距与 caret；状态图标仍由 legacy
+host 资源解析。Windows 离屏 D2D 原生回归逐字节比较 Frame 投影与 scene，在 96/144/192 DPI
+覆盖六种布局（含 fullscreen）、竖排文字左右流向、hover/press、连续圆角、横/竖排单条
+折行、阴影、字体回退混合文本和 caret，结果一致；schema 图标更新及恢复也通过对照。
+全库 230 项通过、6 项忽略，3 项真实 librime 集成测试通过；格式和 diff 空白检查通过。
+这验证同一 host/device 下的绘制等价，不是桌面验收或真实窗口 DPI 切换验收。
+本批继续收口 renderer 边界：`WindowsCompositionHost` 现在实现共享 `UiRenderer`，
+legacy 的 `present_scene` 通过该 trait 进入 surface 创建、窗口定位、scene 绘制和 present
+生命周期；能力声明也复用同一实现，不再由 `DirectCompositionHost` 重复硬编码。旧
+`Frame` 仍只从兼容 `present_frame` 入口使用。legacy 的精确 DirectWrite 测量仍保留在
+`DirectCompositionHost` 扩展接口，以保存文字方向、行距、ink overhang、caret 和布局
+缓存语义；共享 trait 的基础测量仅作为通用 renderer 契约。全库 233 项通过、6 项忽略，
+3 项真实 librime 集成测试通过；原生 scene/Frame 像素对照和格式、diff 空白检查通过。
+仍未做桌面验收。
+本轮继续减除生产路径的兼容负担：scene-only layout 不保留 Frame fallback 所需的
+legacy text layout cache；fallback 被选中后才重新执行一次兼容布局并构造 Frame。新增
+边界测试确认 scene-only 输出无 legacy cache、兼容输出仍保留 cache。支持 scene 的正常
+生产路径因此不携带旧 renderer 数据。
+本轮又修复 legacy 设备资源重建顺序：重建新 DComp device 前显式解除并释放旧
+HWND target，新增连续重建原生测试；同时按压绑定原始 preedit 组字身份，输入变化
+会取消旧选择，`preview_all` 的高亮装饰变化不会误取消；滚轮改为先判断可见面板
+范围和候选有效性，因此编码区、面板空白和候选间隙也能导航，面板外仍忽略。相关
+定向测试通过；本轮全库 **234 项通过、6 项忽略**，3 项真实 librime 集成测试通过，
+格式与 diff 检查通过。桌面设备丢失恢复和交互仍待验收。
 
 独立后端接续：新增 `win10`，参考相邻 weasel-rs 的 `themes/ten`，使用独立
 D2D/DirectWrite HWND 候选窗，配置与 legacy 隔离。支持横向候选换行、编码/AUX、
@@ -206,7 +287,7 @@ max_width = 800
 ### 后续架构（本批不扩大范围）
 
 - Rune / WASM 等脚本或扩展机制仅列为探索候选，尚未确定是否采用，不列入实施待办。
-- [ ] 可复用的底层绘制资源模块；目前仍在 legacy/windows.rs 内，按实际复用需求决定是否提取。
+- [x] Windows 共享 renderer 层（`src/ui/renderers/`）：具体 renderer、文本原语、定位、捕获与私有字体资源已从 backend 目录上提。
 - [ ] 协议候选内容 revision 与位置 revision 分离，避免位置变化拒绝有效点击。
 - [ ] 完整输入目标/session token；已增加 WinEvent 事件代数、调用前保存目标及返回后复核，已上报事件的同 HWND 变化/快速返回会失效；未上报或未交付的焦点变化、比较/注入间竞态仍未隔离。
 - [x] UI v1 的版本/能力握手、连接 epoch 与 overlapped I/O；源码、测试和桌面边界见本页本批接续。

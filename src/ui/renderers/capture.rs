@@ -87,7 +87,7 @@ fn copy_bitmap(source: HDC, x: i32, y: i32, width: i32, height: i32) -> Result<B
     }
 }
 
-pub(super) fn copy_to_clipboard(
+pub(crate) fn copy_to_clipboard(
     hwnd: HWND,
     rect: Rect,
     origin: (f32, f32),

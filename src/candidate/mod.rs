@@ -2,9 +2,6 @@
 mod backend;
 use crate::startup::{self, measure};
 use crate::transport::named_pipe::PipeViewPort;
-use crate::ui::backends::legacy::{
-    DirectCompositionHost, LegacyBackend, windows::WindowsCompositionHost,
-};
 use crate::ui::{PointerEvent, UiAction, UiBackend, UiSession, UiSessionError};
 use std::cell::RefCell;
 use windows::Win32::Foundation::*;
@@ -31,6 +28,18 @@ thread_local! {
     static BUTTON_DOWN: RefCell<bool> = const { RefCell::new(false) };
     static POINTER: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
     static CAPTURE_CLICK: RefCell<Option<CaptureClick>> = const { RefCell::new(None) };
+}
+
+/// Queue a native candidate-window mouse move for the UI thread. Hover input
+/// should not depend on the global low-level hook or block that hook on IPC.
+pub(crate) fn queue_pointer(x: i32, y: i32) {
+    let post = POINTER.with(|point| point.replace(Some((x, y))).is_none());
+    if post
+        && unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_POINTER, WPARAM(0), LPARAM(0)) }
+            .is_err()
+    {
+        POINTER.with(|point| point.borrow_mut().take());
+    }
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -129,14 +138,14 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             PRESS_TIMER.with(|timer| *timer.borrow_mut() = 0);
             SESSION.with(|session| {
                 if let Some(session) = session.borrow_mut().as_mut() {
-                    session.ui_mut().mark_dirty();
+                    session.ui_mut().request_repaint();
                     let _ = session.flush_ui();
                 }
             });
         } else if message.hwnd.is_invalid() && message.message == WM_REPAINT {
             SESSION.with(|session| {
                 if let Some(session) = session.borrow_mut().as_mut() {
-                    session.ui_mut().mark_dirty();
+                    session.ui_mut().request_repaint();
                     if let Err(error) = session.flush_ui() {
                         startup::event(format_args!("UI repaint failed: {error:?}"));
                     }
@@ -146,6 +155,31 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             SESSION.with(|session| {
                 let mut session = session.borrow_mut();
                 let session = session.as_mut().unwrap();
+                match session.try_control_request() {
+                    Ok(Some(request)) => {
+                        startup::event(format_args!(
+                            "UI CONTROL REQUEST id={} action={} backend={}",
+                            request.request_id, request.action, request.backend
+                        ));
+                        let response = session
+                            .ui_mut()
+                            .backend_mut()
+                            .control(request, &config_path);
+                        if response.success {
+                            session.ui_mut().mark_dirty();
+                            CAPTURE_CLICK.with(|click| click.borrow_mut().take());
+                        }
+                        startup::event(format_args!(
+                            "UI CONTROL RESPONSE id={} success={} backend={}",
+                            response.request_id, response.success, response.backend
+                        ));
+                        if let Err(error) = session.send_control_response(response) {
+                            startup::event(format_args!("UI CONTROL RESPONSE ERROR {error}"));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => startup::event(format_args!("UI CONTROL REQUEST ERROR {error}")),
+                }
                 match session.take_config_reload() {
                     Ok(true) => match session.ui_mut().backend_mut().reload_config(&config_path) {
                         Ok(()) => {
@@ -260,7 +294,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
     let consumed = std::panic::catch_unwind(|| {
         let message = wparam.0 as u32;
         if message == WM_MOUSEMOVE {
-            // Coalesce movement and leave the global hook immediately.
+            // Keep the low-level path as a fallback. Some native candidate
+            // windows (notably the composition window) do not consistently
+            // receive WM_MOUSEMOVE while remaining no-activate/topmost.
             let post =
                 POINTER.with(|point| point.replace(Some((mouse.pt.x, mouse.pt.y))).is_none());
             if post

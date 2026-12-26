@@ -1,7 +1,7 @@
 use super::{PointerEvent, UiAction, UiBackend};
 use crate::protocol::model::{InputContext, InputStatus, Rect, UiModel};
 
-/// Owns the active renderer and forwards engine updates and caret placement.
+/// Owns the active backend and forwards engine updates and caret placement.
 pub struct UiController<B: UiBackend> {
     backend: B,
     model: UiModel,
@@ -24,6 +24,10 @@ impl<B: UiBackend> UiController<B> {
     }
     pub fn backend_mut(&mut self) -> &mut B {
         &mut self.backend
+    }
+
+    pub fn render_scene(&self) -> Option<super::render::RenderScene> {
+        self.backend.render_scene()
     }
 
     pub fn model(&self) -> &UiModel {
@@ -82,6 +86,13 @@ impl<B: UiBackend> UiController<B> {
         self.local_repaint = false;
     }
 
+    /// Request a repaint of the current scene without invalidating model
+    /// layout or window placement.
+    pub fn request_repaint(&mut self) {
+        self.dirty = true;
+        self.local_repaint = true;
+    }
+
     /// Local hover/press decoration leaves the presented content identity valid.
     pub(crate) fn accepts_pointer(&self) -> bool {
         !self.dirty || self.local_repaint
@@ -91,8 +102,12 @@ impl<B: UiBackend> UiController<B> {
     pub fn flush(&mut self) -> Result<(), B::Error> {
         if self.dirty {
             // A failed presentation may have partially changed the surface.
+            if self.local_repaint {
+                self.backend.repaint()?;
+            } else {
+                self.backend.update(&self.model)?;
+            }
             self.local_repaint = false;
-            self.backend.update(&self.model)?;
             self.dirty = false;
         }
         Ok(())

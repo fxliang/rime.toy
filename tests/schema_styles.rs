@@ -6,8 +6,8 @@ use rime_toy::rime::{LocalRimePort, RimeEngine};
 use rime_toy::transport::local::local_ui_link;
 use rime_toy::ui::UiSession;
 use rime_toy::ui::backends::legacy::{
-    CompositionLayout, CompositionSurfaceConfig, DirectCompositionHost, Frame, LegacyBackend,
-    TextFlow, TextMetrics, settings::FontFace,
+    CompositionLayout, LegacyBackend, LegacyLayoutServices, TextFlow, TextMetrics,
+    settings::FontFace,
 };
 use rime_toy::ui::config::UiConfig;
 use std::{convert::Infallible, fs, path::PathBuf};
@@ -22,9 +22,8 @@ impl Drop for Fixture {
 /// This fixture exercises idle schema changes only. Real Rime and the actual
 /// backend/session select the styles, but no desktop window or hook is created.
 struct InvisibleHost;
-impl DirectCompositionHost for InvisibleHost {
+impl LegacyLayoutServices for InvisibleHost {
     type Error = Infallible;
-    type Layout = ();
     fn measure_text(
         &self,
         _: &str,
@@ -39,9 +38,6 @@ impl DirectCompositionHost for InvisibleHost {
     }
     fn window_origin(&self) -> (f32, f32) {
         (0., 0.)
-    }
-    fn present_frame(&mut self, _: &Frame, _: CompositionSurfaceConfig) -> Result<(), Infallible> {
-        panic!("idle schema changes must not present a candidate frame")
     }
     fn set_input_position(&mut self, _: Rect) {}
     fn set_visible(&mut self, visible: bool) -> Result<(), Infallible> {
