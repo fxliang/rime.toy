@@ -311,15 +311,16 @@ impl AbcBackend {
         let max_width = (work.width / scale.max(0.01)).max(16.0);
         let font_point = self.settings.font_point;
         let input_size = if preedit_visible {
-            let text_width = self
-                .services
-                .measure_text(&TextMeasure {
-                    text: model.context.preedit.value.clone(),
-                    font: normal_font(font_point),
-                    max_width: None,
-                })?
-                .width;
-            let desired = (text_width + PAD + 6.0 + 4.0).max(MIN_INPUT_WIDTH);
+            let text_metrics = self.services.measure_text(&TextMeasure {
+                text: model.context.preedit.value.clone(),
+                font: normal_font(font_point),
+                max_width: None,
+            })?;
+            self.metrics.input_height = self
+                .metrics
+                .input_height
+                .max(text_metrics.height.ceil() + 2.0 * PAD);
+            let desired = (text_metrics.width + PAD + 6.0 + 4.0).max(MIN_INPUT_WIDTH);
             self.preedit_width = desired.min(max_width.max(MIN_INPUT_WIDTH));
             let (_, prefix) =
                 cursor_position(&model.context.preedit.value, model.context.preedit.cursor);
@@ -344,41 +345,41 @@ impl AbcBackend {
             preedit_visible.then(|| popup_position(&anchor_px, input_size, &work_px));
         self.preedit_origin = input_origin;
         if candidates_visible {
-            self.metrics.label_width = self.metrics.label_width.max(
-                self.services
-                    .measure_text(&TextMeasure {
-                        text: "数字".into(),
-                        font: label_font(font_point),
-                        max_width: None,
-                    })?
-                    .width
-                    + 8.0,
-            );
+            let label_metrics = self.services.measure_text(&TextMeasure {
+                text: "数字".into(),
+                font: label_font(font_point),
+                max_width: None,
+            })?;
+            self.metrics.label_width = self.metrics.label_width.max(label_metrics.width + 8.0);
+            self.metrics.label_height = self
+                .metrics
+                .label_height
+                .max(label_metrics.height.ceil() + 2.0);
+            self.metrics.controls_height = self.metrics.label_height + 10.0;
             let mut text_widths = Vec::with_capacity(model.context.candidates.len());
             for (index, candidate) in model.context.candidates.iter().enumerate() {
                 let text = format!("{}:{}", index + 1, candidate.text);
-                let text_width = self
-                    .services
-                    .measure_text(&TextMeasure {
-                        text,
-                        font: normal_font(font_point),
-                        max_width: None,
-                    })?
-                    .width;
-                self.candidate_text_widths.push(text_width);
+                let text_metrics = self.services.measure_text(&TextMeasure {
+                    text,
+                    font: normal_font(font_point),
+                    max_width: None,
+                })?;
+                // The em size excludes font line spacing and can clip descenders
+                // when DirectWrite clips drawing to the row rectangle.
+                self.metrics.row = self.metrics.row.max(text_metrics.height.ceil() + 2.0);
+                self.candidate_text_widths.push(text_metrics.width);
                 let comment_width = if self.settings.show_comment && !candidate.comment.is_empty() {
-                    GAP + self
-                        .services
-                        .measure_text(&TextMeasure {
-                            text: candidate.comment.clone(),
-                            font: font(font_point, TextAlign::Trailing),
-                            max_width: None,
-                        })?
-                        .width
+                    let comment_metrics = self.services.measure_text(&TextMeasure {
+                        text: candidate.comment.clone(),
+                        font: font(font_point, TextAlign::Trailing),
+                        max_width: None,
+                    })?;
+                    self.metrics.row = self.metrics.row.max(comment_metrics.height.ceil() + 2.0);
+                    GAP + comment_metrics.width
                 } else {
                     0.0
                 };
-                text_widths.push(text_width + comment_width);
+                text_widths.push(text_metrics.width + comment_width);
             }
             let layout = Layout::candidates(&text_widths, max_width, &self.metrics);
             let candidate_size = (pixels(layout.width, scale), pixels(layout.height, scale));
@@ -855,7 +856,7 @@ mod tests {
             let preedit_width = backend.view.preedit_width;
             assert_eq!(
                 (preedit.scene.size.width, preedit.scene.size.height),
-                (preedit_width, 26.0)
+                (preedit_width, backend.view.metrics.input_height)
             );
             assert!(preedit_width >= MIN_INPUT_WIDTH && preedit_width < 173.0);
             assert!(preedit.scene.nodes.iter().any(|node| matches!(
@@ -871,7 +872,10 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 (candidates.scene.size.width, candidates.scene.size.height),
-                (backend.view.candidate_layout.width, 2.0 * 16.0 + 1.0 + 24.0)
+                (
+                    backend.view.candidate_layout.width,
+                    2.0 * backend.view.metrics.row + 1.0 + backend.view.metrics.controls_height
+                )
             );
             assert!(
                 candidates.scene.size.width >= crate::ui::backends::abc::MIN_CANDIDATE_WIDTH
@@ -932,7 +936,8 @@ mod tests {
         // Page controls act on release and report the engine paging action.
         model.revision = 2;
         model.context.total_pages = 2;
-        model.context.candidates[0].comment = "这是候选注释 comment".into();
+        model.context.candidates[0].text = "你 jgy".into();
+        model.context.candidates[0].comment = "这是候选注释 comment jgy".into();
         host.publish_model(model.clone()).unwrap();
         session.flush_ui().unwrap();
         let (scale, origin, next) = {
@@ -945,7 +950,7 @@ mod tests {
                 .find_map(|node| match node {
                     SceneNode::Text {
                         rect, text, font, ..
-                    } if text == "这是候选注释 comment" => {
+                    } if text == "这是候选注释 comment jgy" => {
                         Some((*rect, text.clone(), font.clone()))
                     }
                     _ => None,
@@ -957,7 +962,7 @@ mod tests {
                 .nodes
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::Text { rect, text, .. } if text == "1:你" => Some(*rect),
+                    SceneNode::Text { rect, text, .. } if text == "1:你 jgy" => Some(*rect),
                     _ => None,
                 })
                 .unwrap();
@@ -968,6 +973,20 @@ mod tests {
                 max_width: None,
             })?;
             assert!(bounds.width >= measured.width);
+            assert!(bounds.height >= measured.height.ceil() + 2.0);
+            for node in &scene.nodes {
+                if let SceneNode::Text {
+                    rect, text, font, ..
+                } = node
+                {
+                    let measured = backend.renderer.borrow().measure_text(&TextMeasure {
+                        text: text.clone(),
+                        font: font.clone(),
+                        max_width: None,
+                    })?;
+                    assert!(rect.height >= measured.height.ceil() + 2.0, "{text}");
+                }
+            }
             let origin = backend
                 .renderer
                 .borrow()
@@ -1010,7 +1029,7 @@ mod tests {
         let scene = session.ui().backend().view.candidate_scene();
         assert_eq!(scene.size.width, super::super::MIN_CANDIDATE_WIDTH);
         assert!(!scene.nodes.iter().any(|node| matches!(
-            node, SceneNode::Text { text, .. } if text == "这是候选注释 comment"
+            node, SceneNode::Text { text, .. } if text == "这是候选注释 comment jgy"
         )));
 
         // The independent square mode indicator replaces candidates/preedit.
@@ -1098,8 +1117,12 @@ mod tests {
             .iter()
             .find(|surface| surface.id == SurfaceId::Candidates)
             .unwrap();
-        assert_eq!(large_preedit.scene.size.height, 42.0);
-        assert_eq!(large_candidate.scene.size.height, 2.0 * 32.0 + 1.0 + 36.0);
+        assert!(large_preedit.scene.size.height >= 42.0);
+        let metrics = session.ui().backend().view.metrics;
+        assert_eq!(
+            large_candidate.scene.size.height,
+            2.0 * metrics.row + 1.0 + metrics.controls_height
+        );
         assert!(large_candidate.scene.size.height > small_candidate_height);
         assert!(large_preedit.scene.size.width >= preedit_width);
         let _ = preedit_width;

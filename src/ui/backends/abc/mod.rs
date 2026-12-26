@@ -84,8 +84,8 @@ pub struct Cell {
     pub bottom: f32,
 }
 
-/// Font-derived window metrics. Defaults for 12 pt reproduce the classic
-/// 16 DIP row, 26 DIP input height and 40 DIP square indicator.
+/// Font-derived minimum metrics. The backend expands row, input and footer
+/// heights using DirectWrite measurements before laying out visible text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub row: f32,
