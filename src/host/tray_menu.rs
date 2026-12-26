@@ -135,13 +135,14 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
         Item::Submenu(t(["Position", "候选窗位置", "候選窗位置"]), positions),
         Item::Submenu(
             t(["UI backend", "UI 后端", "UI 後端"]),
-            ["legacy", "win10", "abc"]
+            crate::ui::requirements::BACKENDS
                 .into_iter()
                 .map(|backend| {
                     let label = match backend {
                         "legacy" => ["Legacy", "Legacy（兼容）", "Legacy（相容）"],
                         "win10" => ["Windows 10", "Windows 10", "Windows 10"],
                         "abc" => ["ABC", "智能 ABC", "智慧 ABC"],
+                        "eleven" => ["Windows 11", "Windows 11", "Windows 11"],
                         _ => unreachable!(),
                     };
                     action(

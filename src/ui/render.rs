@@ -158,10 +158,23 @@ pub struct HitRegion {
     pub rect: Rect,
 }
 
+/// Optional system-composited panel material. `RenderScene::background` is its
+/// opaque fallback; renderers must advertise support rather than ignore it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum BackgroundMaterial {
+    Acrylic {
+        tint: Color,
+        tint_opacity: f32,
+        luminosity_opacity: f32,
+    },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderScene {
     pub size: Size,
     pub background: Color,
+    #[serde(default)]
+    pub background_material: Option<BackgroundMaterial>,
     pub nodes: Vec<SceneNode>,
     pub hit_regions: Vec<HitRegion>,
 }
@@ -169,6 +182,24 @@ pub struct RenderScene {
 impl RenderScene {
     /// Reject malformed geometry before a platform renderer receives it.
     pub fn validate(&self, capabilities: RendererCapabilities) -> Result<(), &'static str> {
+        if let Some(BackgroundMaterial::Acrylic {
+            tint_opacity,
+            luminosity_opacity,
+            ..
+        }) = self.background_material
+        {
+            if !capabilities.acrylic_background {
+                return Err("renderer cannot represent acrylic background");
+            }
+            if !tint_opacity.is_finite()
+                || !(0.0..=1.0).contains(&tint_opacity)
+                || !luminosity_opacity.is_finite()
+                || !(0.0..=1.0).contains(&luminosity_opacity)
+                || self.background.alpha != 255
+            {
+                return Err("scene has invalid acrylic background or nonopaque fallback");
+            }
+        }
         if !self.size.width.is_finite()
             || !self.size.height.is_finite()
             || self.size.width < 0.0
@@ -322,6 +353,8 @@ impl RenderScene {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RendererCapabilities {
+    #[serde(default)]
+    pub acrylic_background: bool,
     pub vertical_text: bool,
     pub text_wrapping: bool,
     pub color_fonts: bool,
@@ -448,6 +481,7 @@ impl UiRenderer for RecordingRenderer {
 
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities {
+            acrylic_background: true,
             vertical_text: true,
             text_wrapping: true,
             color_fonts: true,
@@ -483,6 +517,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn acrylic_requires_capability_valid_parameters_and_opaque_fallback() {
+        let supported = RendererCapabilities {
+            acrylic_background: true,
+            ..Default::default()
+        };
+        let mut scene = RenderScene {
+            background: Color {
+                alpha: 255,
+                ..Default::default()
+            },
+            background_material: Some(BackgroundMaterial::Acrylic {
+                tint: Color::TRANSPARENT,
+                tint_opacity: 0.75,
+                luminosity_opacity: 0.9,
+            }),
+            ..Default::default()
+        };
+        assert!(scene.validate(RendererCapabilities::default()).is_err());
+        assert!(scene.validate(supported).is_ok());
+        scene.background.alpha = 128;
+        assert!(scene.validate(supported).is_err());
+        scene.background.alpha = 255;
+        for value in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+            for material in [
+                BackgroundMaterial::Acrylic {
+                    tint: Color::TRANSPARENT,
+                    tint_opacity: value,
+                    luminosity_opacity: 0.9,
+                },
+                BackgroundMaterial::Acrylic {
+                    tint: Color::TRANSPARENT,
+                    tint_opacity: 0.75,
+                    luminosity_opacity: value,
+                },
+            ] {
+                scene.background_material = Some(material);
+                assert!(scene.validate(supported).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn scene_and_renderer_contract_contains_no_platform_objects() {
         let mut renderer = RecordingRenderer::default();
         let scene = RenderScene {
@@ -491,6 +567,7 @@ mod tests {
                 height: 48.0,
             },
             background: Color::TRANSPARENT,
+            background_material: None,
             nodes: vec![SceneNode::Text {
                 rect: Rect {
                     x: 8.0,

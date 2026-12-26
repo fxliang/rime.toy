@@ -46,37 +46,37 @@ impl TryFrom<RawColor> for ColorValue {
                 value,
                 alpha: value > 0xffffff,
             }),
-            RawColor::Hex(s) => {
-                const INVALID: &str =
-                    "expected #, 0x or 0X followed by 3, 4, 6 or 8 hexadecimal digits";
-                let digits = s
-                    .strip_prefix('#')
-                    .or_else(|| s.strip_prefix("0x"))
-                    .or_else(|| s.strip_prefix("0X"))
-                    .ok_or(INVALID)?;
-                if !matches!(digits.len(), 3 | 4 | 6 | 8) {
-                    return Err(INVALID);
-                }
-                let short = digits.len() <= 4;
-                let mut value = 0;
-                for ch in digits.chars() {
-                    let digit = ch.to_digit(16).ok_or(INVALID)?;
-                    value = if short {
-                        (value << 8) | (digit * 17)
-                    } else {
-                        (value << 4) | digit
-                    };
-                }
-                Ok(Self {
-                    value,
-                    alpha: matches!(digits.len(), 4 | 8),
-                })
-            }
+            RawColor::Hex(s) => Self::parse_hex(&s)
+                .ok_or("expected #, 0x or 0X followed by 3, 4, 6 or 8 hexadecimal digits"),
         }
     }
 }
 
 impl ColorValue {
+    pub(crate) fn parse_hex(text: &str) -> Option<Self> {
+        let digits = text
+            .strip_prefix('#')
+            .or_else(|| text.strip_prefix("0x"))
+            .or_else(|| text.strip_prefix("0X"))?;
+        if !matches!(digits.len(), 3 | 4 | 6 | 8) {
+            return None;
+        }
+        let short = digits.len() <= 4;
+        let mut value = 0;
+        for ch in digits.chars() {
+            let digit = ch.to_digit(16)?;
+            value = if short {
+                (value << 8) | (digit * 17)
+            } else {
+                (value << 4) | digit
+            };
+        }
+        Some(Self {
+            value,
+            alpha: matches!(digits.len(), 4 | 8),
+        })
+    }
+
     pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> Self {
         Self {
             value: ((red as u32) << 16) | ((green as u32) << 8) | blue as u32,

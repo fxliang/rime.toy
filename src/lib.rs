@@ -8,6 +8,7 @@
 compile_error!("rime.toy is a Windows-only application");
 
 pub mod candidate;
+mod dpi;
 pub mod host;
 mod icon;
 pub mod protocol;

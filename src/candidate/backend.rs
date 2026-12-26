@@ -4,11 +4,12 @@ use crate::protocol::model::{Rect, UiModel};
 use crate::protocol::view::NavigationMap;
 use crate::protocol::view::{UiControlRequest, UiControlResponse};
 use crate::ui::backends::abc::{AbcBackend, AbcServices};
+use crate::ui::backends::eleven::{ElevenBackend, ElevenServices};
 use crate::ui::backends::legacy::{LegacyBackend, LegacyLayoutServices, WindowsLegacyServices};
 use crate::ui::backends::win10::{Win10Backend, Win10Services};
 use crate::ui::config::{BackendConfig, UiConfig};
 use crate::ui::render::{RenderPresentation, RenderScene, RenderSurface, SurfaceId, UiRenderer};
-use crate::ui::renderers::{DirectCompositionRenderer, HwndDirect2DRenderer};
+use crate::ui::renderers::{DirectCompositionRenderer, HwndDirect2DRenderer, XamlIslandRenderer};
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -26,6 +27,10 @@ pub(super) enum Backend {
         view: AbcBackend,
         renderer: Rc<RefCell<HwndDirect2DRenderer>>,
     },
+    Eleven {
+        view: ElevenBackend,
+        renderer: Rc<RefCell<XamlIslandRenderer>>,
+    },
 }
 
 impl Backend {
@@ -34,6 +39,7 @@ impl Backend {
     }
 
     fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
+        crate::ui::requirements::check(config.name())?;
         let thread = unsafe { GetCurrentThreadId() };
         match config {
             BackendConfig::Legacy(config) => {
@@ -57,6 +63,14 @@ impl Backend {
                 let view = Win10Backend::new(settings, services)?;
                 Ok(Self::Win10 { view, renderer })
             }
+            BackendConfig::Eleven(settings) => {
+                let renderer = Rc::new(RefCell::new(XamlIslandRenderer::new(
+                    thread, WM_THEME, WM_REPAINT,
+                )?));
+                let services = ElevenServices::from_renderer(Rc::clone(&renderer));
+                let view = ElevenBackend::new(settings, services)?;
+                Ok(Self::Eleven { view, renderer })
+            }
             BackendConfig::Abc(settings) => {
                 let renderer = Rc::new(RefCell::new(HwndDirect2DRenderer::new(
                     &settings.font_face,
@@ -74,6 +88,7 @@ impl Backend {
 
     pub fn reload_config(&mut self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let config = UiConfig::load_backend(path, true)?;
+        crate::ui::requirements::check(config.name())?;
         match (&mut *self, config) {
             (Self::Legacy { view, .. }, BackendConfig::Legacy(config)) => {
                 view.set_config(config)?
@@ -90,6 +105,9 @@ impl Backend {
                     .configure(&settings.font_face, settings.font_point)?;
                 view.configure(settings)?;
             }
+            (Self::Eleven { view, .. }, BackendConfig::Eleven(settings)) => {
+                view.configure(settings)?;
+            }
             (_, config) => {
                 let replacement = Self::create(config)?;
                 *self = replacement;
@@ -101,16 +119,18 @@ impl Backend {
     pub fn control(&mut self, request: UiControlRequest, path: &Path) -> UiControlResponse {
         let result = (|| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             match request.action.as_str() {
-                "list_backends" => Ok(serde_json::to_vec(
-                    &serde_json::json!({ "backends": ["legacy", "win10", "abc"] }),
-                )?),
+                "list_backends" => Ok(serde_json::to_vec(&serde_json::json!({
+                    "backends": crate::ui::requirements::BACKENDS,
+                    "requirements": crate::ui::requirements::backend_requirement_list(),
+                }))?),
                 "get_active_backend" => Ok(serde_json::to_vec(
                     &serde_json::json!({ "backend": self.name() }),
                 )?),
                 "set_active_backend" => {
-                    if !matches!(request.backend.as_str(), "legacy" | "win10" | "abc") {
+                    if !crate::ui::requirements::BACKENDS.contains(&request.backend.as_str()) {
                         return Err(format!("unsupported UI backend: {}", request.backend).into());
                     }
+                    crate::ui::requirements::check(&request.backend)?;
                     let old = std::fs::read_to_string(path).unwrap_or_default();
                     crate::ui::config::UiConfig::save_backend_selection(path, &request.backend)?;
                     if let Err(error) = self.reload_config(path) {
@@ -195,18 +215,19 @@ impl Backend {
             Self::Legacy { view, .. } => view.set_dark_mode(dark),
             Self::Win10 { view, .. } => view.set_dark_mode(dark),
             Self::Abc { .. } => false,
+            Self::Eleven { view, .. } => view.set_dark_mode(dark),
         }
     }
     pub fn capture_target(&self, x: i32, y: i32) -> Option<Rect> {
         match self {
             Self::Legacy { view, .. } => view.capture_target(x, y),
-            Self::Win10 { .. } | Self::Abc { .. } => None,
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => None,
         }
     }
     pub fn presentation_id(&self) -> u64 {
         match self {
             Self::Legacy { view, .. } => view.presentation_id(),
-            Self::Win10 { .. } | Self::Abc { .. } => 0,
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => 0,
         }
     }
     pub fn window_origin(&self) -> (f32, f32) {
@@ -214,12 +235,13 @@ impl Backend {
             Self::Legacy { view, .. } => view.host().window_origin(),
             Self::Win10 { view, .. } => view.window_origin(),
             Self::Abc { view, .. } => view.window_origin(),
+            Self::Eleven { view, .. } => view.window_origin(),
         }
     }
     pub fn capture_to_clipboard(&self, rect: Rect) -> windows::core::Result<()> {
         match self {
             Self::Legacy { renderer, .. } => renderer.borrow().capture_to_clipboard(rect),
-            Self::Win10 { .. } | Self::Abc { .. } => {
+            Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } => {
                 Err(windows::core::Error::from_hresult(E_NOTIMPL))
             }
         }
@@ -264,10 +286,18 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.name(),
             Self::Win10 { view, .. } => view.name(),
             Self::Abc { view, .. } => view.name(),
+            Self::Eleven { view, .. } => view.name(),
         }
     }
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
         match self {
+            Self::Eleven { view, renderer } => {
+                view.update(model)?;
+                // Scene construction can query renderer-backed environment
+                // services; finish it before taking the exclusive render borrow.
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)
+            }
             Self::Legacy { view, renderer } => {
                 view.update(model)?;
                 let surfaces = view.render_surfaces();
@@ -290,6 +320,11 @@ impl UiBackend for Backend {
     }
     fn repaint(&mut self) -> Result<(), Self::Error> {
         match self {
+            Self::Eleven { view, renderer } => {
+                view.repaint()?;
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)
+            }
             Self::Legacy { view, renderer } => {
                 view.repaint()?;
                 let surfaces = view.render_surfaces();
@@ -315,6 +350,7 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.navigation_map(),
             Self::Win10 { view, .. } => view.navigation_map(),
             Self::Abc { view, .. } => view.navigation_map(),
+            Self::Eleven { view, .. } => view.navigation_map(),
         }
     }
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
@@ -322,6 +358,7 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.handle_pointer(event),
             Self::Win10 { view, .. } => view.handle_pointer(event),
             Self::Abc { view, .. } => view.handle_pointer(event),
+            Self::Eleven { view, .. } => view.handle_pointer(event),
         }
     }
     fn take_repaint_request(&mut self) -> bool {
@@ -329,12 +366,14 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.take_repaint_request(),
             Self::Win10 { view, .. } => view.take_repaint_request(),
             Self::Abc { view, .. } => view.take_repaint_request(),
+            Self::Eleven { view, .. } => view.take_repaint_request(),
         }
     }
     fn render_scene(&self) -> Option<RenderScene> {
         match self {
             Self::Legacy { view, .. } => view.render_scene(),
             Self::Win10 { view, .. } => Some(view.render_scene()),
+            Self::Eleven { view, .. } => UiBackend::render_scene(view),
             Self::Abc { .. } => self.render_surfaces().into_iter().next().map(|s| s.scene),
         }
     }
@@ -342,6 +381,7 @@ impl UiBackend for Backend {
         match self {
             Self::Legacy { view, .. } => view.render_presentation(),
             Self::Win10 { view, .. } => view.render_presentation(),
+            Self::Eleven { view, .. } => view.render_presentation(),
             Self::Abc { .. } => self
                 .render_surfaces()
                 .into_iter()
@@ -354,6 +394,7 @@ impl UiBackend for Backend {
             Self::Legacy { view, .. } => view.render_surfaces(),
             Self::Win10 { view, .. } => view.render_surfaces(),
             Self::Abc { view, .. } => view.render_surfaces(),
+            Self::Eleven { view, .. } => view.render_surfaces(),
         }
     }
 }
@@ -366,11 +407,12 @@ mod tests {
     fn reload_switches_native_backends_and_retains_previous_on_config_or_resource_failure()
     -> Result<(), Box<dyn std::error::Error>> {
         unsafe {
-            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         }
         struct Com;
         impl Drop for Com {
             fn drop(&mut self) {
+                crate::ui::renderers::shutdown_xaml_thread();
                 unsafe {
                     CoUninitialize();
                 }
@@ -437,6 +479,74 @@ mod tests {
         let surfaces = UiBackend::render_surfaces(&view);
         assert_eq!(surfaces.len(), 1);
         assert_eq!(surfaces[0].id, SurfaceId::Preedit);
+        if crate::ui::requirements::check("eleven").is_ok() {
+            std::fs::write(file.path(), "backend='eleven'")?;
+            view.reload_config(file.path())?;
+            assert_eq!(view.name(), "eleven");
+            // Empty snapshots exercise lifecycle without showing a desktop UI.
+            view.update(&UiModel::default())?;
+            model.context.candidates = vec![crate::protocol::model::Candidate {
+                label: "1".into(),
+                text: "候选".into(),
+                comment: "candidate".into(),
+            }];
+            // Nonempty content exercises scene creation through the renderer
+            // services, including the outer corner radius environment query.
+            view.update(&model)?;
+            assert_eq!(view.render_surfaces().len(), 1);
+            view.repaint()?;
+            view.update(&UiModel::default())?;
+            let response = view.control(
+                UiControlRequest {
+                    request_id: 19,
+                    action: "list_backends".into(),
+                    backend: String::new(),
+                    payload: None,
+                },
+                file.path(),
+            );
+            assert!(response.success);
+            assert_eq!(
+                response.payload.unwrap()["requirements"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4
+            );
+            let old = std::fs::read_to_string(file.path())?;
+            let response = view.control(
+                UiControlRequest {
+                    request_id: 20,
+                    action: "apply_settings".into(),
+                    backend: "eleven".into(),
+                    payload: Some(serde_json::json!({"font_point":0})),
+                },
+                file.path(),
+            );
+            assert!(!response.success);
+            assert_eq!(view.name(), "eleven");
+            view.update(&model)?;
+            view.repaint()?;
+            view.update(&UiModel::default())?;
+            assert_eq!(std::fs::read_to_string(file.path())?, old);
+            std::fs::write(file.path(), "backend='win10'")?;
+            view.reload_config(file.path())?;
+            std::fs::write(file.path(), "backend='eleven'")?;
+            view.reload_config(file.path())?;
+            assert_eq!(view.name(), "eleven");
+            view.update(&model)?;
+            view.repaint()?;
+            let mut indicator = UiModel {
+                input_position: model.input_position,
+                ..Default::default()
+            };
+            indicator.context.auxiliary = crate::protocol::model::Text::new("中");
+            indicator.context.auxiliary_kind =
+                Some(crate::protocol::model::AuxiliaryKind::AsciiMode);
+            view.update(&indicator)?;
+            view.repaint()?;
+            view.update(&UiModel::default())?;
+        }
         Ok(())
     }
 }

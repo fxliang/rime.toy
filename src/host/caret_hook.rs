@@ -10,7 +10,7 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::core::{s, w};
 
 struct Handle(HANDLE);
 impl Drop for Handle {
@@ -122,10 +122,25 @@ impl Probe {
             }
             .ok()?,
         );
-        let mut machine = windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE::default();
-        let mut native = windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE::default();
-        unsafe { IsWow64Process2(process.0, &mut machine, Some(&mut native)) }.ok()?;
-        let x64 = match (machine.0, native.0) {
+        // Optional probing must not prevent the host from loading on old Win10.
+        // Without the newer architecture API, use ordinary caret positioning.
+        type QueryMachine =
+            unsafe extern "system" fn(HANDLE, *mut u16, *mut u16) -> windows::core::BOOL;
+        let query = unsafe {
+            let module =
+                windows::Win32::System::LibraryLoader::GetModuleHandleW(w!("kernel32.dll")).ok()?;
+            let procedure = windows::Win32::System::LibraryLoader::GetProcAddress(
+                module,
+                s!("IsWow64Process2"),
+            )?;
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryMachine>(procedure)
+        };
+        let mut machine = 0;
+        let mut native = 0;
+        unsafe { query(process.0, &mut machine, &mut native) }
+            .ok()
+            .ok()?;
+        let x64 = match (machine, native) {
             (0, 0x8664) => true,
             (0x014c, 0x8664) | (0, 0x014c) => false,
             _ => return None, // ARM/ARM64EC and emulated ARM-host cases stay on fallback.
@@ -260,7 +275,7 @@ impl Probe {
         if read != size_of::<RECT>() || rect.bottom <= rect.top || rect.right < rect.left {
             return None;
         }
-        physical_rect(hwnd, &mut rect);
+        physical_rect(hwnd, &mut rect)?;
         Some(Rect {
             x: rect.left as f32,
             y: rect.top as f32,
@@ -270,7 +285,7 @@ impl Probe {
     }
 }
 
-fn physical_rect(hwnd: HWND, rect: &mut RECT) {
+fn physical_rect(hwnd: HWND, rect: &mut RECT) -> Option<()> {
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::HiDpi::*;
     let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -283,9 +298,19 @@ fn physical_rect(hwnd: HWND, rect: &mut RECT) {
     if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool()
         || unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) }.is_err()
     {
-        return;
+        return None;
     }
-    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    type WindowDpi = unsafe extern "system" fn(HWND) -> u32;
+    let dpi = unsafe {
+        let module =
+            windows::Win32::System::LibraryLoader::GetModuleHandleW(w!("user32.dll")).ok()?;
+        let procedure =
+            windows::Win32::System::LibraryLoader::GetProcAddress(module, s!("GetDpiForWindow"))?;
+        let query =
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, WindowDpi>(procedure);
+        query(hwnd)
+    }
+    .max(96);
     let scale = x as f64 / dpi as f64;
     let convert = |value: i32, origin: i32| {
         (origin as f64 + (value as f64 - origin as f64) * scale).round() as i32
@@ -294,6 +319,7 @@ fn physical_rect(hwnd: HWND, rect: &mut RECT) {
     rect.right = convert(rect.right, info.rcMonitor.left);
     rect.top = convert(rect.top, info.rcMonitor.top);
     rect.bottom = convert(rect.bottom, info.rcMonitor.top);
+    Some(())
 }
 
 #[cfg(test)]

@@ -107,6 +107,20 @@ pub(super) struct Tray {
 }
 
 impl Tray {
+    pub(super) fn notify_ui_error(&mut self, message: &str) {
+        self.retry_registration();
+        if !self.registration.registered {
+            return;
+        }
+        let mut data = self.icon;
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_ERROR | NIIF_NOSOUND;
+        data.szInfoTitle = shell_text("rime.toy UI");
+        data.szInfo = shell_text(message);
+        if !unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool() {
+            crate::startup::event("UI ERROR NOTIFICATION FAILED");
+        }
+    }
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
     }

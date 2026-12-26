@@ -30,7 +30,29 @@ thread_local! {
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     startup::initialize("ui");
-    let result = run_inner();
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
+        // Bootstrap COM in the process entry MTA, as in the existing UI.
+        // Rendering runs on a dedicated STA so XAML can own its dispatcher
+        // without making process-entry STA initialization block startup.
+        measure("ui.bootstrap.com", || unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE).ok()
+        })?;
+        struct BootstrapCom;
+        impl Drop for BootstrapCom {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _com = BootstrapCom;
+        std::thread::Builder::new()
+            .name("candidate-ui".into())
+            .spawn(|| run_inner().map_err(|error| error.to_string()))?
+            .join()
+            .map_err(|_| "candidate UI thread panicked")?
+            .map_err(Into::into)
+    })();
     if let Err(error) = &result {
         startup::event(format_args!("UI ERROR {error}"));
     }
@@ -39,11 +61,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
-    let _ = measure("ui.dpi", || unsafe {
-        windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
-            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        )
-    });
+    measure("ui.dpi", crate::dpi::initialize)?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() != 4 || args[0] != "--pipe" || args[2] != "--parent" {
         return Err("UI must be launched by the application host".into());
@@ -55,10 +73,10 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     measure("ui.message_queue", || unsafe {
         let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
     });
-    // 候选窗只呈现图形，不使用要求 STA 的 OLE 功能；图形资源仍由本线程独占。
-    startup::event("UI COM model=MTA");
+    // WinRT XAML Islands require an STA with a running Windows message loop.
+    startup::event("UI COM model=STA");
     measure("ui.com", || unsafe {
-        let result = CoInitializeEx(None, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
+        let result = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         startup::event(format_args!(
             "UI COM returned HRESULT=0x{:08X}",
             result.0 as u32
@@ -69,6 +87,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     impl Drop for Cleanup {
         fn drop(&mut self) {
             SESSION.with(|session| session.borrow_mut().take());
+            crate::ui::renderers::shutdown_xaml_thread();
             unsafe {
                 CoUninitialize();
             }
@@ -97,6 +116,11 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     SESSION.with(|session| *session.borrow_mut() = Some(UiSession::new(link, view)));
     // Candidate windows handle their own mouse messages; no global hook.
     crate::ui::renderers::input::set_wake(unsafe { GetCurrentThreadId() }, WM_POINTER);
+    // STA graphics initialization may pump and consume an early thread wake.
+    // Drain the IPC mailbox again once SESSION and the main loop are ready.
+    unsafe {
+        PostThreadMessageW(GetCurrentThreadId(), WM_MODEL, WPARAM(0), LPARAM(0))?;
+    }
     startup::event("UI MESSAGE LOOP READY (waiting for model)");
     loop {
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
@@ -164,9 +188,21 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                             CAPTURE_CLICK.with(|click| click.borrow_mut().take());
                             startup::event("UI CONFIG RELOADED");
                         }
-                        Err(error) => startup::event(format_args!(
-                            "UI CONFIG RELOAD REJECTED (previous style retained): {error}"
-                        )),
+                        Err(error) => {
+                            startup::event(format_args!(
+                                "UI CONFIG RELOAD REJECTED (previous style retained): {error}"
+                            ));
+                            let backend = session.ui().backend().name().into();
+                            let _ = session.send_control_response(
+                                crate::protocol::view::UiControlResponse {
+                                    request_id: 0,
+                                    success: false,
+                                    backend,
+                                    error: Some(error.to_string()),
+                                    payload: None,
+                                },
+                            );
+                        }
                     },
                     Ok(false) => {}
                     Err(error) => {

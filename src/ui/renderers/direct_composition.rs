@@ -1189,6 +1189,7 @@ impl UiRenderer for DirectCompositionRenderer {
 
     fn capabilities(&self) -> SceneRendererCapabilities {
         SceneRendererCapabilities {
+            acrylic_background: false,
             vertical_text: true,
             text_wrapping: true,
             color_fonts: true,

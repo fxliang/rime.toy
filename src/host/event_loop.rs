@@ -18,9 +18,6 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
-};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS,
     KillTimer, LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, SetTimer, SetWindowsHookExW,
@@ -42,9 +39,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     super::relaunch::wait_for_parent()?;
     // 必须在创建任何窗口前统一使用物理屏幕坐标。
-    let _ = measure("host.dpi", || unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-    });
+    measure("host.dpi", crate::dpi::initialize)?;
     let Some(_instance) = measure("host.single_instance", || {
         SingleInstance::acquire("Local\\rime.toy.single-instance")
     })?
@@ -271,14 +266,15 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                                         response.request_id, response.backend
                                     ));
                                 } else {
+                                    let error =
+                                        response.error.as_deref().unwrap_or("unknown UI error");
+                                    runtime.tray.notify_ui_error(error);
                                     if !response.backend.is_empty() {
                                         runtime.ui_backend = response.backend.clone();
                                     }
                                     startup::event(format_args!(
                                         "UI CONTROL ERROR id={} backend={} error={}",
-                                        response.request_id,
-                                        response.backend,
-                                        response.error.unwrap_or_else(|| "unknown error".into())
+                                        response.request_id, response.backend, error
                                     ));
                                 }
                             }

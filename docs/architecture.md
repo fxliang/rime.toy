@@ -118,7 +118,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | legacy / win10 / abc 装配和分派、后端切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
+| `src/candidate/backend.rs` | legacy / win10 / abc / eleven 装配和分派、后端切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
@@ -126,6 +126,8 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局直接产出 RenderScene；`services.rs` 只代理测量、锚点和窗口辅助 | Rime API、文本注入、renderer 呈现 |
 | `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
 | `src/ui/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
+| `src/ui/backends/eleven/` | Windows 11 风格横向换行、强调色短条、翻页及中英文模式提示；生成单 Main scene，只持有测量/环境服务代理 | renderer/HWND 所有权、Rime API |
+| `src/ui/requirements.rs` | 各 backend 的最低 Windows 版本声明、真实系统版本查询、切换前校验与控制面 requirements | backend 样式、引擎 |
 | `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
 | `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
@@ -159,6 +161,26 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
   具体 renderer 位于共享 `src/ui/renderers/`：`DirectCompositionRenderer`
   (DirectComposition + Direct2D) 与 `HwndDirect2DRenderer` (D2D HWND target)，命名按
   渲染技术而非后端风格。
+  `eleven` 使用 `XamlIslandRenderer`：通过 `DesktopWindowXamlSource` 托管
+  WinRT XAML 视觉树，由系统维护 DirectComposition 合成树。UI 入口以 MTA 引导，
+  持有 COM 生命周期并等待专用 STA 消息线程退出，避免本机入口 STA 初始化阻塞；
+  `WindowsXamlManager` 在线程级共享至退出，避免切换后无法重新初始化；source、
+  事件订阅和窗口则归 shell renderer 所有。根节点在场景更新时保留，以维持指针捕获；
+  文本通过 XAML Measure 获取 DesiredSize。生成绑定只写入 OUT_DIR。
+  eleven 在 RenderScene.background_material 中描述 Acrylic 染色参数，以 background
+  作为不透明回退色；renderer 声明 acrylic_background 能力，其他原生 renderer 拒绝该材质。
+  XAML renderer 在呈现时延迟创建 HostBackdrop AcrylicBrush，并按背景参数缓存；
+  系统策略回退交由画刷处理，创建/配置/挂载失败则记录诊断并换为 SolidColorBrush。
+  缓存的画刷在窗口和 XAML source 之前释放；不改变引擎/IPC model，不新增进程启动静态依赖。
+  外框优先使用 DWM 原生圆角；不可用时采用直角，不安装 window region。
+  renderer 通过环境服务向 backend 提供外框半径，使背景、候选窗与模式提示窗描边一致；
+  内部高亮/强调条的圆角仍由 backend 描述，不增加离屏绘制和逐像素上传路径。
+  UI 和原生测试 EXE 嵌入系统兼容 manifest。legacy/win10/abc 声明最低
+  Windows 10 1507（Rust 标准 target 基线；本地字体使用 DirectWrite 3），eleven 声明最低
+  Windows 10 1903；host/UI 共用 DPI 初始化，动态查询 PMv2 API，不可用时回退 PMv1；
+  manifest 同时声明 PMv2/PMv1。可选 caret probe 的新版 API 动态解析，缺失时回退普通定位。
+  以上是兼容目标，旧版 Windows 实机尚待验收；切换前校验版本，失败通过
+  control response 返回 host，由托盘显示原因。
 `RenderScene::validate` 在 renderer 边界校验尺寸、文字、几何、命中区和能力声明；
 backend 不得把 renderer 不支持的 image/shadow 等节点静默降级。迁移顺序是先统一
 基础矩形、线条、文字和命中区域，再补齐阴影、图片、裁剪、文字方向与选区。

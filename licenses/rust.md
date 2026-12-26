@@ -61,14 +61,18 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | which | 4.4.2 | MIT |
 | windows | 0.101.0 | MIT OR Apache-2.0 |
+| windows-bindgen | 0.101.0 | MIT OR Apache-2.0 |
 | windows-collections | 0.101.0 | MIT OR Apache-2.0 |
 | windows-core | 0.101.0 | MIT OR Apache-2.0 |
+| windows-default | 0.101.0 | MIT OR Apache-2.0 |
 | windows-future | 0.101.0 | MIT OR Apache-2.0 |
 | windows-implement | 0.101.0 | MIT OR Apache-2.0 |
 | windows-interface | 0.101.0 | MIT OR Apache-2.0 |
 | windows-link | 0.2.1 | MIT OR Apache-2.0 |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 |
+| windows-metadata | 0.101.1 | MIT OR Apache-2.0 |
 | windows-numerics | 0.101.0 | MIT OR Apache-2.0 |
+| windows-rdl | 0.101.0 | MIT OR Apache-2.0 |
 | windows-reference | 0.101.0 | MIT OR Apache-2.0 |
 | windows-result | 0.101.0 | MIT OR Apache-2.0 |
 | windows-strings | 0.101.0 | MIT OR Apache-2.0 |

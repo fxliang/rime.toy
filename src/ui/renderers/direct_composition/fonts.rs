@@ -25,8 +25,10 @@ fn load(factory: &IDWriteFactory, files: &[PathBuf]) -> io::Result<Option<IDWrit
         return Ok(None);
     }
     let build = || -> windows::core::Result<IDWriteFontCollection> {
-        let factory5: IDWriteFactory5 = factory.cast()?;
-        let builder = unsafe { factory5.CreateFontSetBuilder()? };
+        // Factory3 is available on the original Windows 10 release. Enumerate
+        // every face (including TTCs) instead of requiring Factory5::AddFontFile.
+        let factory3: IDWriteFactory3 = factory.cast()?;
+        let builder = unsafe { factory3.CreateFontSetBuilder()? };
         for path in files {
             let full = std::fs::canonicalize(path).map_err(|e| {
                 windows::core::Error::new(
@@ -38,7 +40,27 @@ fn load(factory: &IDWriteFactory, files: &[PathBuf]) -> io::Result<Option<IDWrit
             let result = unsafe {
                 factory
                     .CreateFontFileReference(PCWSTR(name.as_ptr()), None)
-                    .and_then(|file| builder.AddFontFile(&file))
+                    .and_then(|file| {
+                        let mut supported = windows::core::BOOL::default();
+                        let mut file_type = DWRITE_FONT_FILE_TYPE::default();
+                        let mut count = 0;
+                        file.Analyze(&mut supported, &mut file_type, None, &mut count)?;
+                        if !supported.as_bool() || count == 0 {
+                            return Err(windows::core::Error::new(
+                                windows::Win32::Foundation::E_INVALIDARG,
+                                "unsupported or empty font file",
+                            ));
+                        }
+                        for index in 0..count {
+                            let face = factory3.CreateFontFaceReference(
+                                &file,
+                                index,
+                                DWRITE_FONT_SIMULATIONS_NONE,
+                            )?;
+                            builder.AddFontFaceReference2(&face)?;
+                        }
+                        Ok(())
+                    })
             };
             result.map_err(|e| {
                 windows::core::Error::new(e.code(), format!("font file {}: {e}", path.display()))
@@ -46,7 +68,6 @@ fn load(factory: &IDWriteFactory, files: &[PathBuf]) -> io::Result<Option<IDWrit
         }
         unsafe {
             let set = builder.CreateFontSet()?;
-            let factory3: IDWriteFactory3 = factory.cast()?;
             let collection: IDWriteFontCollection =
                 factory3.CreateFontCollectionFromFontSet(&set)?.cast()?;
             if collection.GetFontFamilyCount() == 0 {
@@ -223,6 +244,49 @@ mod tests {
         {
             let factory: IDWriteFactory =
                 unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap() };
+            // The compatibility path must retain every face of a collection,
+            // not just its first face. Use an installed TTC without bundling it.
+            let ttc = source.parent().unwrap().join("cambria.ttc");
+            if ttc.exists() {
+                let name: Vec<u16> = ttc.as_os_str().encode_wide().chain(Some(0)).collect();
+                let mut supported = windows::core::BOOL::default();
+                let mut file_type = DWRITE_FONT_FILE_TYPE::default();
+                let mut faces = 0;
+                unsafe {
+                    factory
+                        .CreateFontFileReference(PCWSTR(name.as_ptr()), None)
+                        .unwrap()
+                        .Analyze(&mut supported, &mut file_type, None, &mut faces)
+                        .unwrap();
+                }
+                assert!(supported.as_bool() && faces > 1);
+                let collection = load(&factory, &[ttc]).unwrap().unwrap();
+                // DirectWrite can add simulated bold/italic entries, so count
+                // distinct face indices rather than collection font entries.
+                let mut loaded = std::collections::BTreeSet::new();
+                unsafe {
+                    for index in 0..collection.GetFontFamilyCount() {
+                        let family = collection.GetFontFamily(index).unwrap();
+                        for font in 0..family.GetFontCount() {
+                            loaded.insert(
+                                family
+                                    .GetFont(font)
+                                    .unwrap()
+                                    .CreateFontFace()
+                                    .unwrap()
+                                    .GetIndex(),
+                            );
+                        }
+                    }
+                }
+                assert_eq!(
+                    loaded,
+                    (0..faces).collect(),
+                    "all TTC faces must enter the private collection"
+                );
+            } else {
+                eprintln!("Cambria TTC unavailable; multi-face collection check skipped");
+            }
             let mut resources = Resources::default();
             resources
                 .configure(&factory, std::slice::from_ref(&path))

@@ -2,7 +2,7 @@
 
 rime.toy 的 Rust 重构版本，仅面向 Windows，使用 Rime 输入法引擎。主程序负责输入和引擎，独立 UI 进程负责候选窗，通过 named pipe 通信。
 
-当前支持 WeaselUI 兼容的 `legacy` 后端（DirectComposition / Direct2D / DirectWrite，横排、竖排、竖排文字及全屏布局）、独立的 `win10` 横向候选栏后端和仿智能 ABC 的 `abc` 后端。host 与 UI 分别使用 TOML 配置，支持字体、主题、方案和应用样式覆盖。
+当前支持 WeaselUI 兼容的 `legacy` 后端（DirectComposition / Direct2D / DirectWrite，横排、竖排、竖排文字及全屏布局）、独立的 `win10` 横向候选栏、仿智能 ABC 的 `abc` 后端，以及使用 DirectComposition 支撑的 WinRT XAML Island 的 Windows 11 风格 `eleven` 后端（最低 Windows 10 1903）。host 与 UI 分别使用 TOML 配置，支持字体、主题、方案和应用样式覆盖。
 
 项目仍在迁移中，真实应用、跨 DPI 和桌面交互尚未完成全面验收，TSF 输入服务尚未实现。Rune（rune-rs）、WASM 等仅是潜在探索方向，是否采用及具体方案均未确定。已知兼容问题见[复核报告](docs/legacy-review.md)。
 

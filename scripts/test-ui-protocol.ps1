@@ -29,7 +29,7 @@ try {
         & $Fixture "transport::" --nocapture
         if ($LASTEXITCODE -ne 0) { throw "Protocol tests failed: $Target" }
         $env:RIME_TEST_UI_EXE = Join-Path $Root "target\$Target\release\rime-toy-ui.exe"
-        & $Fixture --exact transport::named_pipe::tests::standalone_ui_hidden_snapshot_reload_and_shutdown --ignored --nocapture
+        & $Fixture --exact transport::named_pipe::tests::standalone_ui_snapshot_reload_switch_and_shutdown --ignored --nocapture
         if ($LASTEXITCODE -ne 0) { throw "Standalone UI smoke failed: $Target" }
         foreach ($Peer in $Targets) {
             if ($Peer -eq $Target) { continue }

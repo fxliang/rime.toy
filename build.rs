@@ -1,4 +1,5 @@
-//! Compile Windows icon resources and the opt-in x86/x64 caret probes.
+//! Compile Windows icon resources, the opt-in x86/x64 caret probes and XAML host
+//! bindings.
 //!
 //! The icon must be part of the published `rime.toy.exe` so Explorer, shortcuts and
 //! the main window class can display it without reading a file next to the EXE.
@@ -8,9 +9,49 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    generate_xaml_bindings();
     compile_caret_probes();
     let resource = compile_resource();
     println!("cargo:rustc-link-arg-bin=rime-toy={}", resource.display());
+    let manifest =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("resource/ui.manifest");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    // Native XAML tests need the same compatibility declaration as the UI EXE.
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+}
+
+fn generate_xaml_bindings() {
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let metadata = manifest_dir.join("metadata/xaml_host_native.rdl");
+    let winmd = out_dir.join("xaml-host-native.winmd");
+    for file in [
+        manifest_dir.join("build.rs"),
+        metadata.clone(),
+        manifest_dir.join("scripts/xaml-bindings.rs"),
+    ] {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+    windows_rdl::reader()
+        .input(&metadata)
+        .reference_default()
+        .output(&winmd)
+        .write()
+        .expect("failed to compile XAML host native metadata");
+    let filter_source = std::fs::read_to_string(manifest_dir.join("scripts/xaml-bindings.rs"))
+        .expect("failed to read XAML binding filters");
+    let filters = filter_source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect::<Vec<_>>();
+    windows_bindgen::builder()
+        .output(out_dir.join("xaml_bindings.rs"))
+        .input(&winmd)
+        .input_default()
+        .filters(filters)
+        .write();
 }
 
 fn compile_caret_probes() {

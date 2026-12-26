@@ -380,6 +380,13 @@
       "checksum": "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
     },
     {
+      "name": "windows-bindgen",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "checksum": "f109ab89c2a5dfd41c6daec79450f8e65c0fc8995e5d6ab3251115329e570e13"
+    },
+    {
       "name": "windows-collections",
       "version": "0.101.0",
       "license": "MIT OR Apache-2.0",
@@ -392,6 +399,13 @@
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/microsoft/windows-rs",
       "checksum": "27abecb0bac0f1602c4e0d0c885aca58e9a2a25d852135b96e4d0f9daf989aac"
+    },
+    {
+      "name": "windows-default",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "checksum": "086d04809212e8084a3736b19de1c1a9bcd30fbf834eb71375e1f1417201a8ea"
     },
     {
       "name": "windows-future",
@@ -429,11 +443,25 @@
       "checksum": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
     },
     {
+      "name": "windows-metadata",
+      "version": "0.101.1",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "checksum": "0b3429f7cef547d2ed8939e0216898a36fa10b45f827aa9de571763d43ea9368"
+    },
+    {
       "name": "windows-numerics",
       "version": "0.101.0",
       "license": "MIT OR Apache-2.0",
       "repository": "https://github.com/microsoft/windows-rs",
       "checksum": "5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba"
+    },
+    {
+      "name": "windows-rdl",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "repository": "https://github.com/microsoft/windows-rs",
+      "checksum": "b6d0b68a79d7d0f00635cdeb63efc838a53277f311e9ac6e53c7189df6153657"
     },
     {
       "name": "windows-reference",
@@ -563,7 +591,7 @@
     }
   ],
   "inputs": {
-    "Cargo.lock": "da58633a2685615327534907e5efd95b1e9e7b0402349b904eb1a74de8e58fa1",
+    "Cargo.lock": "59026b90a6fb938c0c779bf4d66a0472bd18201dd9921542183582f87e1a27f7",
     "scripts/librime-assets.json": "004fe696edfd98e96b491f564b6445fe9083f10d87d6f12daf11fdade6cd9570",
     "licenses/sources.json": "4d0ae0049abdd18073390cbd638c2d9664099110e836914ace5b322904921b79",
     "shared/bopomofo.schema.yaml": "b98e3fbd6f63a3c8a2aeb5a81727a22f7b25c869c0e8b328af2565a8cae7c4f7",
@@ -621,9 +649,9 @@
     "shared/zhuyin.yaml": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be"
   },
   "files": {
-    "THIRD-PARTY-NOTICES.md": "adbaa298357d9a35fd968c618ce22099fead310d3a421dca08ce9a6c5c8f02d5",
-    "licenses/rust.md": "cfc994094bf6184969adb123e003c06da3b6bd1f9a63519938ca814c120f2fb6",
-    "licenses/rust.txt": "6a223141c7940f177cf82c573c2c1fb45b95fa609ae2fb3533d6c46e82105f1d",
+    "THIRD-PARTY-NOTICES.md": "34b5d9c765b246be0c2f05dbf62b967b6870e809ab9f1b1db15cf1685b597faa",
+    "licenses/rust.md": "c0f023fda93011bf6ffcc82f83f5de96fd39a1dcae033c82f3d5a81516fdbc96",
+    "licenses/rust.txt": "9c3f9db202749fc12080979fb4e1908bc2b68f9da1dfcda9f3f94df7e45fec06",
     "licenses/upstream.json": "d9264a550565c23db0ec95010ecefc436311f3f6ddac1aced0e8c72fb452f29e",
     "licenses/weasel-rs.txt": "9bf6d304ec950f26d864b3ccb184feea57247a796db35c707f4c7488cf84ed08",
     "licenses/native/librime.txt": "f67d27a6d2d586fcfed4b4c886a83747095396a39b6641e18e855086be2ec400",

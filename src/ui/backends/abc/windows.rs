@@ -140,6 +140,7 @@ fn base_scene(width: f32, height: f32) -> RenderScene {
     RenderScene {
         size: Size { width, height },
         background: rgb(0xc0c0c0),
+        background_material: None,
         nodes: Vec::new(),
         hit_regions: Vec::new(),
     }

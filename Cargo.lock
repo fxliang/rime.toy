@@ -324,8 +324,13 @@ dependencies = [
  "serde_json",
  "toml",
  "windows",
+ "windows-bindgen",
+ "windows-collections",
  "windows-core",
  "windows-numerics",
+ "windows-rdl",
+ "windows-reference",
+ "windows-time",
 ]
 
 [[package]]
@@ -501,6 +506,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-bindgen"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f109ab89c2a5dfd41c6daec79450f8e65c0fc8995e5d6ab3251115329e570e13"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "windows-default",
+ "windows-metadata",
+]
+
+[[package]]
 name = "windows-collections"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -521,6 +538,12 @@ dependencies = [
  "windows-result",
  "windows-strings",
 ]
+
+[[package]]
+name = "windows-default"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "086d04809212e8084a3736b19de1c1a9bcd30fbf834eb71375e1f1417201a8ea"
 
 [[package]]
 name = "windows-future"
@@ -568,12 +591,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
 
 [[package]]
+name = "windows-metadata"
+version = "0.101.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b3429f7cef547d2ed8939e0216898a36fa10b45f827aa9de571763d43ea9368"
+
+[[package]]
 name = "windows-numerics"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba"
 dependencies = [
  "windows-core",
+]
+
+[[package]]
+name = "windows-rdl"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d0b68a79d7d0f00635cdeb63efc838a53277f311e9ac6e53c7189df6153657"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "windows-default",
+ "windows-metadata",
 ]
 
 [[package]]

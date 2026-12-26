@@ -153,7 +153,6 @@ impl Runtime {
                     crate::startup::event(format_args!(
                         "UI BACKEND CONTROL REQUESTED backend={backend}"
                     ));
-                    self.ui_backend = backend.into();
                 }
             }
             Command::Language(language) => {

@@ -53,6 +53,42 @@ highlight_color = "#0000ff"
 候选，分页按钮按下并释放后翻页。窗口不抢焦点。实际桌面视觉、多屏 DPI 和跨窗口
 点击仍需验收。
 
+### Windows 11 风格后端
+
+在 `rime.toy.ui.toml` 中设置 `backend = "eleven"`。渲染器使用 WinRT XAML
+Island，视觉树由 Windows 的 DirectComposition 合成；最低要求 Windows 10
+1903（build 18362），不要求 Windows 11。`legacy` / `win10` / `abc` 的声明最低
+要求为 Windows 10 1507（build 10240，当前 Rust 标准 target 基线）；
+DPI 优先使用 Per-Monitor V2，不可用时回退 Per-Monitor V1。1507/1511/1607
+实机和跨屏 DPI 尚待验证，版本声明不代表这些系统已完成验收。创建和切换前均校验
+系统版本；切换失败保留当前后端，并通过托盘错误通知显示原因。系统可以抑制气泡，
+完整错误同时写入日志。控制面 `list_backends` 返回各后端的 `requirements`。
+
+```toml
+backend = "eleven"
+[backends.eleven]
+font_face = "Microsoft YaHei UI"
+font_point = 10.5
+max_width = 900
+theme = "system" # system / light / dark
+accent_color = "system"
+background_color = "system"
+text_color = "system"
+```
+
+支持横向候选换行、注释、强调色短条、点选、翻页、滚轮和中英文模式提示。
+颜色接受 `"system"` 或带 `#` / `0x` 前缀的 3/4/6/8 位十六进制字符串，按
+RGBA 顺序解释；未知字段、非法颜色或范围拒绝加载。背景自动尝试系统 `HostBackdrop`
+亚克力画刷；系统透明效果/性能策略可使画刷自动使用回退色，API 创建或配置失败时记录
+诊断并使用不透明纯色。`background_color` 的 RGB 用于染色和回退色，alpha 用于染色强度，
+不使失败回退背景透明；`"system"` 按明暗模式选取默认参数。画刷缓存复用，不在每次候选更新时重建。
+此功能只在选择 eleven 后激活，不提高其他后端或 UI EXE 的启动基线，无额外分发资源。
+未实现表情快捷入口；不显示单独编码或非中英文 AUX。桌面像素、焦点和多屏
+DPI 尚待验收。UI 进程入口以 MTA 引导，XAML 和窗口消息循环运行在专用 STA；
+管理器保留到 UI 退出，切换不重启线程。
+外框优先使用 Windows 11 的 DWM 原生圆角；Windows 10 或系统拒绝圆角时，
+背景和外框统一使用直角，内部候选高亮仍保留圆角，避免 region 裁剪锯齿及额外离屏绘制。
+
 ### Windows 10 风格后端
 
 在运行 EXE 旁的 `rime.toy.ui.toml` 顶层选择后端，配置表独立：
@@ -124,7 +160,7 @@ comment_font_face = "body:italic"
 
 别名只替换字体族名，忽略大小写及两端空白，可串联；Unicode 范围、字重/斜体/宽度仍写在使用处。循环、重复别名和空名称会报错，即使该别名未使用也会校验。一个别名只能对应单个字体族，不能写逗号回退链或冒号修饰；最终族名不存在时仍遵循 DirectWrite 的系统回退规则，不自动下载字体。
 
-`font_files` 默认空列表，路径相对于 **UI TOML 所在目录**，支持绝对路径。列出 DirectWrite 可解析的本地字体文件（常见 TTF/OTF/TTC）；不扫描目录、不展开通配符或环境变量。文件名与字体族名可以不同，`font_face` 必须使用内部字体族名或对应别名。字体只进入 UI 的私有 DirectWrite collection，不安装到系统；该功能要求系统支持 `IDWriteFactory5`（Windows 10 1703 及以后），未配置本地文件时沿用原系统字体路径。
+`font_files` 默认空列表，路径相对于 **UI TOML 所在目录**，支持绝对路径。列出 DirectWrite 可解析的本地字体文件（常见 TTF/OTF/TTC）；不扫描目录、不展开通配符或环境变量。文件名与字体族名可以不同，`font_face` 必须使用内部字体族名或对应别名。字体只进入 UI 的私有 DirectWrite collection，不安装到系统；使用 Windows 10 初版提供的 `IDWriteFactory3` 逐一加入字体文件内的 face，支持 TTC 多 face，不再要求 1703 的 `IDWriteFactory5`。未配置本地文件时沿用原系统字体路径。
 
 同名字体族优先使用本地 collection，随后尝试系统中的同名族，再追加系统字体回退；配置中的族顺序和 Unicode 范围不变。所有文字角色共用 collection，用同一原生布局测量和绘制。相同族/字重的多个本地文件由 DirectWrite 匹配，不保证按文件列表顺序覆盖。
 

@@ -30,6 +30,38 @@ unsafe extern "system" fn settings_proc(
     }
 }
 
+/// Read the current user's DWM accent colour as straight RGBA.
+///
+/// The registry stores ABGR in a DWORD; missing or malformed values use the
+/// Windows 11 default blue so a backend can still render predictably.
+pub fn system_accent_color() -> (u8, u8, u8, u8) {
+    const FALLBACK: (u8, u8, u8, u8) = (0, 120, 212, 255);
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut data = 0_u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\DWM"),
+            w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            Some(&mut kind),
+            Some((&mut data as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if result == windows::Win32::Foundation::WIN32_ERROR(0) && kind == REG_VALUE_TYPE(4) {
+        (
+            data as u8,
+            (data >> 8) as u8,
+            (data >> 16) as u8,
+            (data >> 24) as u8,
+        )
+    } else {
+        FALLBACK
+    }
+}
+
 /// Match WeaselUI's `IsUserDarkMode`: missing or malformed values mean light.
 pub fn apps_use_dark_mode() -> bool {
     let mut kind = REG_VALUE_TYPE::default();

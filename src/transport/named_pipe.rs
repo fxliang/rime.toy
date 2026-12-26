@@ -964,12 +964,17 @@ mod tests {
     }
     #[test]
     #[ignore = "requires RIME_TEST_UI_EXE pointing to a built standalone UI"]
-    fn standalone_ui_hidden_snapshot_reload_and_shutdown() {
+    fn standalone_ui_snapshot_reload_switch_and_shutdown() {
         use crate::host::ui_process::UiProcess;
         let source = std::path::PathBuf::from(
             std::env::var_os("RIME_TEST_UI_EXE").expect("RIME_TEST_UI_EXE"),
         );
-        for backend in ["legacy", "win10", "abc"] {
+        for backend in crate::ui::requirements::BACKENDS {
+            if crate::ui::requirements::check(backend).is_err() {
+                println!("UI smoke skipped on unsupported OS: {backend}");
+                continue;
+            }
+            println!("UI v1 smoke starting: {backend}");
             let serial = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -1018,6 +1023,7 @@ mod tests {
                     .unwrap()
                     .is_some_and(|p| p.revision == 1)
             });
+            println!("UI v1 smoke snapshot received: {backend}");
             host.reload_config().unwrap();
             wait_until(|| {
                 assert!(!child.exited(), "standalone UI exited during reload");
@@ -1025,6 +1031,81 @@ mod tests {
                     .unwrap()
                     .is_some_and(|p| p.revision == 1)
             });
+            println!("UI v1 smoke reload received: {backend}");
+            if backend == "eleven" {
+                // Empty snapshots cannot catch scene/service borrow conflicts.
+                // Keep candidates live while switching away from and back to
+                // eleven, and require presentation feedback from the child.
+                let mut model = UiModel {
+                    revision: 2,
+                    input_position: Some(crate::protocol::model::Rect {
+                        x: 20.0,
+                        y: 20.0,
+                        width: 1.0,
+                        height: 20.0,
+                    }),
+                    ..Default::default()
+                };
+                model.context.preedit = crate::protocol::model::Text::new("hou");
+                model
+                    .context
+                    .candidates
+                    .push(crate::protocol::model::Candidate {
+                        label: "1".into(),
+                        text: "候选".into(),
+                        comment: "candidate".into(),
+                    });
+                host.publish_model(model).unwrap();
+                wait_until(|| {
+                    assert!(!child.exited(), "eleven exited while presenting candidates");
+                    host.try_presentation()
+                        .unwrap()
+                        .is_some_and(|p| p.revision == 2)
+                });
+                for (request_id, next) in [(101, "win10"), (102, "eleven")] {
+                    host.send_control(crate::protocol::view::UiControlRequest {
+                        request_id,
+                        action: "set_active_backend".into(),
+                        backend: next.into(),
+                        payload: None,
+                    })
+                    .unwrap();
+                    wait_until(|| {
+                        assert!(
+                            !child.exited(),
+                            "UI exited during candidate backend switch to {next}"
+                        );
+                        host.try_control_response()
+                            .unwrap()
+                            .is_some_and(|response| {
+                                assert!(response.success, "{:?}", response.error);
+                                assert_eq!(response.backend, next);
+                                response.request_id == request_id
+                            })
+                    });
+                    wait_until(|| {
+                        assert!(
+                            !child.exited(),
+                            "UI exited while presenting candidates after switching to {next}"
+                        );
+                        host.try_presentation()
+                            .unwrap()
+                            .is_some_and(|p| p.revision == 2)
+                    });
+                }
+                host.publish_model(UiModel {
+                    revision: 3,
+                    ..Default::default()
+                })
+                .unwrap();
+                wait_until(|| {
+                    assert!(!child.exited(), "UI exited while hiding candidates");
+                    host.try_presentation()
+                        .unwrap()
+                        .is_some_and(|p| p.revision == 3)
+                });
+                println!("UI v1 live candidate switch smoke passed: {backend}");
+            }
             assert!(
                 child.shutdown(|| host.shutdown(), 2000),
                 "standalone UI failed graceful shutdown"

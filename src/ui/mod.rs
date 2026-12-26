@@ -5,6 +5,7 @@ pub mod config;
 mod controller;
 pub mod render;
 pub mod renderers;
+pub mod requirements;
 mod session;
 pub mod settings;
 pub(crate) mod theme;

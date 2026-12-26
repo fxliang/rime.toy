@@ -14,6 +14,18 @@ pub enum BackendConfig {
     Legacy(LegacyConfig),
     Win10(super::backends::win10::Settings),
     Abc(super::backends::abc::Settings),
+    Eleven(super::backends::eleven::Settings),
+}
+
+impl BackendConfig {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Legacy(_) => "legacy",
+            Self::Win10(_) => "win10",
+            Self::Abc(_) => "abc",
+            Self::Eleven(_) => "eleven",
+        }
+    }
 }
 
 impl Default for UiConfig {
@@ -66,7 +78,7 @@ impl LegacyConfig {
 
 impl UiConfig {
     pub fn backend_settings(path: &Path, backend: &str) -> io::Result<serde_json::Value> {
-        if !matches!(backend, "legacy" | "win10" | "abc") {
+        if !super::requirements::BACKENDS.contains(&backend) {
             return Err(invalid(format!("unsupported UI backend: {backend}")));
         }
         let config = Self::load(path)?;
@@ -83,7 +95,7 @@ impl UiConfig {
         backend: &str,
         patch: &serde_json::Value,
     ) -> io::Result<()> {
-        if !matches!(backend, "legacy" | "win10" | "abc") {
+        if !super::requirements::BACKENDS.contains(&backend) {
             return Err(invalid(format!("unsupported UI backend: {backend}")));
         }
         let original = fs::read_to_string(path).unwrap_or_default();
@@ -123,9 +135,9 @@ impl UiConfig {
     }
 
     pub fn save_backend_selection(path: &Path, backend: &str) -> io::Result<()> {
-        if !matches!(backend, "legacy" | "win10" | "abc") {
+        if !super::requirements::BACKENDS.contains(&backend) {
             return Err(invalid(format!(
-                "unsupported UI backend: {backend} (available: legacy, win10, abc)"
+                "unsupported UI backend: {backend} (available: legacy, win10, abc, eleven)"
             )));
         }
         let text = match fs::read_to_string(path) {
@@ -173,10 +185,21 @@ impl UiConfig {
                 settings.validate().map_err(|e| with_path(path, e))?;
                 Ok(BackendConfig::Abc(settings))
             }
+            "eleven" => {
+                let settings: super::backends::eleven::Settings = config
+                    .backends
+                    .get("eleven")
+                    .cloned()
+                    .unwrap_or_else(|| toml::Value::Table(Default::default()))
+                    .try_into()
+                    .map_err(|e| with_path(path, invalid(e)))?;
+                settings.validate().map_err(|e| with_path(path, e))?;
+                Ok(BackendConfig::Eleven(settings))
+            }
             name => Err(with_path(
                 path,
                 invalid(format!(
-                    "unsupported UI backend: {name} (available: legacy, win10, abc)"
+                    "unsupported UI backend: {name} (available: legacy, win10, abc, eleven)"
                 )),
             )),
         }
@@ -447,6 +470,43 @@ mod tests {
                 .to_string()
                 .contains("available: legacy, win10")
         );
+    }
+
+    #[test]
+    fn eleven_settings_roundtrip_rejects_invalid_patch_without_changing_file() {
+        let file = crate::test_support::SignalFile::new("eleven-config");
+        let path = file.path();
+        std::fs::write(path, "backend='eleven'\n[backends.legacy]\nunknown=true").unwrap();
+        assert!(matches!(
+            UiConfig::load_backend(path, true).unwrap(),
+            BackendConfig::Eleven(_)
+        ));
+        UiConfig::apply_backend_settings(
+            path,
+            "eleven",
+            &serde_json::json!({
+                "font_point": 18.0, "theme": "dark", "accent_color": "#f80"
+            }),
+        )
+        .unwrap();
+        let BackendConfig::Eleven(settings) = UiConfig::load_backend(path, true).unwrap() else {
+            panic!("wrong backend")
+        };
+        assert_eq!(settings.font_point, 18.0);
+        assert_eq!(settings.theme, super::super::backends::eleven::Theme::Dark);
+        assert_eq!(
+            UiConfig::backend_settings(path, "eleven").unwrap()["accent_color"],
+            "#f80"
+        );
+        let old = std::fs::read_to_string(path).unwrap();
+        for patch in [
+            serde_json::json!({"font_point": 0}),
+            serde_json::json!({"accent_color": "blue"}),
+            serde_json::json!({"unknown": true}),
+        ] {
+            assert!(UiConfig::apply_backend_settings(path, "eleven", &patch).is_err());
+            assert_eq!(std::fs::read_to_string(path).unwrap(), old);
+        }
     }
 
     #[test]

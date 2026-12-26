@@ -238,6 +238,7 @@ impl LayoutCanvas {
                 height: self.size.1,
             },
             background: SceneColor::TRANSPARENT,
+            background_material: None,
             nodes: self.nodes,
             hit_regions: Vec::new(),
         };

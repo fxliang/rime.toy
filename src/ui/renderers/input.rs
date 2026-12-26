@@ -37,7 +37,7 @@ pub fn take() -> Option<PointerEvent> {
     QUEUE.with(|queue| queue.borrow_mut().pop_front())
 }
 
-fn push(event: PointerEvent) {
+pub(crate) fn push(event: PointerEvent) {
     let wake = QUEUE.with(|queue| {
         let mut queue = queue.borrow_mut();
         // Coalesce consecutive moves; ordering against press/release is kept.

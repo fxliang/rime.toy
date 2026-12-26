@@ -81,6 +81,18 @@ pub fn schema(backend: &str) -> Option<SettingsSchema> {
                 enumeration("theme", "Theme", "system", &["system", "light", "dark"]),
             ],
         ),
+        "eleven" => (
+            "Windows 11".into(),
+            vec![
+                text("font_face", "Font family", "Microsoft YaHei UI"),
+                number("font_point", "Font size", 10.5, 6.0, 72.0),
+                number("max_width", "Maximum width", 900.0, 160.0, 8192.0),
+                enumeration("theme", "Theme", "system", &["system", "light", "dark"]),
+                text("accent_color", "Accent color", "system"),
+                text("background_color", "Background color", "system"),
+                text("text_color", "Text color", "system"),
+            ],
+        ),
         "abc" => (
             "ABC".into(),
             vec![

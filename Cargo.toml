@@ -33,13 +33,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 
+[build-dependencies]
+windows-bindgen = "0.101"
+windows-rdl = "0.101"
+
 [target.'cfg(windows)'.dependencies]
 windows-numerics = "0.101"
+windows-core = "0.101"
+windows-collections = "0.101"
+windows-reference = "0.101"
+windows-time = "0.101"
 librime-sys = { version = "0.5", optional = true }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Imaging",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",

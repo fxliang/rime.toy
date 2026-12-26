@@ -2,6 +2,138 @@
 
 更新日期：2026-12-26。本文是新 session 的接续入口，完成每批迁移后同步维护。
 
+2026-12-26 eleven 亚克力背景及兼容回退：参考 weasel-rs eleven 的
+HostBackdrop AcrylicBrush，补齐候选窗和中英文模式提示的系统材质背景。
+backend 仅输出 RenderScene.background_material 的平台无关染色参数，
+background 为不透明回退色；renderer 以 acrylic_background capability 明确声明支持，
+不支持的 renderer 拒绝材质，其他 backend 不生成该请求。引擎和 IPC model 不增加样式。
+浅色默认 tint opacity 0 / luminosity 0.9，深色 0.75 / 0.92；
+显式 RGBA 背景的 alpha 转为 tint opacity，RGB 用作染色及不透明回退色。
+XAML renderer 在 eleven 场景呈现时才激活画刷，缓存相同参数的画刷并在窗口/source
+之前释放；候选/hover 更新不重复创建材质。系统透明效果/性能策略的回退由 AcrylicBrush
+处理，创建、接口查询、配置或挂载失败均记录诊断并切换 SolidColorBrush；
+失败结果缓存到背景参数改变，避免反复触发失败。纯色回退设置自身失败仍上报。
+不引入离屏绘制、逐像素上传、外部 XAML/PRI 文件或 WinUI 运行库；
+eleven 仍最低 1903，legacy/win10/abc 及 UI EXE 的 1507 兼容目标不提高，
+不用 eleven 时不初始化 XAML/亚克力，manifest 的 maxversiontested 不表示最低系统版本。
+新增材质能力/数值/不透明回退校验及明暗/自定义 RGBA 测试；
+扩充真实隐藏 Island 测试，验证 Acrylic 参数、AlwaysUseFallback、强制 API 失败后的
+实际纯色画刷、候选更新时复用、去除材质及事件根保留。
+x64 完整回归 178 项通过、6 项预期忽略，3 项真实 librime 集成测试通过；
+x64 host/UI Release 构建通过，产物在 `target/x86_64-pc-windows-msvc/release/`；
+协议回归 18 项通过、2 项预期忽略，四个后端 standalone smoke 通过，含有候选时
+win10→eleven 切换。对比亚克力改动前的本地 UI EXE 导入表，无新增 DLL，
+只增加旧版 Windows 已支持的 oleaut32!SetErrorInfo，不增加高版本静态 API 依赖；
+格式与 diff 空白检查通过。
+尚未完成桌面磨砂像素、系统透明开关/节能策略切换、Windows 10 1903 实机或性能基准验收；
+下一步进行上述桌面验收。根目录 EXE 和用户配置不覆盖。
+
+2026-12-26 降低旧后端的 Windows 基线：legacy/win10/abc 的兼容目标从
+Windows 10 1703 build 15063 降至 Windows 10 1507 build 10240（x86/x64）；
+eleven 保持 1903 build 18362。当前标准 Rust Windows target 不承诺 Win7/8，
+本批不更换工具链或 librime。ARM64 仍受其系统平台可用范围约束，不表示存在 1507 ARM64 支持。
+不能只放宽版本表：此前 host/UI 静态导入 SetProcessDpiAwarenessContext，host 还
+静态导入 GetDpiForWindow 和 IsWow64Process2，可使旧系统在版本检查之前加载失败。
+host/UI 现在共用 DPI 初始化：动态解析 context API，优先 PMv2、再 PMv1，
+API 缺失/不接受时调用 Windows 8.1 起提供的 SetProcessDpiAwareness；已被 manifest
+固定 awareness 的 ACCESS_DENIED 视为无需修改，其他最终错误仍上报。
+manifest 增加 true/pm 和 PerMonitorV2, PerMonitor 回退声明，保留 XAML 的 maxversiontested。
+可选 caret probe 动态解析架构和窗口 DPI 查询，缺失时回退普通定位，不阻止 host 加载。
+本地字体改用 Windows 10 初版的 IDWriteFactory3 / FontSetBuilder，Analyze 后逐 face
+加入 collection，避免 IDWriteFactory5 / AddFontFile 将配置本地字体的最低版本提高到 1703；
+保留非法字体报错、事务式重载和进程私有字体语义。
+新增 DPI 回退决策和版本边界覆盖，扩充真实字体测试检查 Cambria TTC 多 face
+（按实际 face index 验证，不能把 DirectWrite 生成的粗体/斜体模拟项数当作文件 face 数）。
+x64 完整回归 176 项通过、6 项预期忽略，3 项真实 librime 集成测试通过；
+首轮 x64 UI-only 回归 152 项通过、5 项预期忽略。
+x64 host/UI Release 构建通过，产物在 `target/x86_64-pc-windows-msvc/release/`，
+根目录 EXE 和用户配置未覆盖。最终发布 EXE 导入表确认
+SetProcessDpiAwarenessContext / GetDpiForWindow / IsWow64Process2 均无静态导入，
+PMv1 和 monitor DPI 的较旧接口仍可用；同时复核随包 rime.dll 的导入表，未发现上述新 API。
+协议回归 18 项通过、2 项预期忽略，四个后端独立进程启动/重载/退出 smoke 通过，
+包含带候选的 win10→eleven 切换。格式与 diff 空白检查通过。
+下一步在 1507/1511/1607 实机或 VM 验证启动、有候选切换、本地字体、光标定位及混合 DPI；
+当前验证环境无法代替旧系统验收，不宣称整体输入法已在这些版本通过验收。
+API 依据：[PMv2](https://learn.microsoft.com/en-us/windows/win32/hidpi/dpi-awareness-context)、
+[SetProcessDpiAwareness](https://learn.microsoft.com/en-us/windows/win32/api/shellscalingapi/nf-shellscalingapi-setprocessdpiawareness)、
+[IDWriteFactory3](https://learn.microsoft.com/en-us/windows/win32/api/dwrite_3/nn-dwrite_3-idwritefactory3)、
+[Rust Windows target](https://doc.rust-lang.org/rustc/platform-support/windows-msvc.html)。
+
+2026-12-26 eleven 有候选时退出修复：用户反馈切换到 eleven 后候选窗不显示，
+其他 backend 正常。已用非空候选复现 `eleven/windows.rs` 的
+`RefCell already mutably borrowed` panic：低开销边框批次让场景构造通过 services
+读取 renderer 的外框半径，而 shell 的 eleven update/repaint 在构造场景前已取得
+renderer 的 RefMut，触发重复借用并导致 UI 线程退出。现在与其他 backend 一致，
+先构造全部 surfaces，再取得 renderer 的独占借用执行 present/repaint。
+原生切换测试增加候选、重绘、失败设置后继续呈现、切走切回及中英文模式提示；
+修复前稳定失败，修复后通过。独立进程 fixture 改名为
+`standalone_ui_snapshot_reload_switch_and_shutdown`，在 eleven 中发送真实候选并通过
+控制面切到 win10、再切回 eleven，要求每次返回成功呈现反馈，再验证隐藏及退出；
+旧空快照 smoke 不覆盖此回归。x64 UI-only 151 项通过、5 项预期忽略，协议回归
+18 项通过、2 项预期忽略，四个后端 standalone smoke（含上述带候选切换）通过。
+x64 host/UI Release 构建通过，发布产物位于 `target/x86_64-pc-windows-msvc/release/`；
+格式与 diff 空白检查通过，未覆盖根目录 EXE 和用户配置。本批验证未做桌面像素、
+真实应用输入和多屏 DPI 验收；下一步实际试用切换、点选及模式提示。
+
+2026-12-26 eleven 低开销边框回退：用户反馈 Windows 10 的 region 圆角锯齿明显，
+并要求控制性能开销。移除圆角 window region 及随尺寸/DPI 重建 region 的路径；
+DWM 原生圆角可用时继续使用 8 DIP 圆角，否则外框、XAML 背景、候选窗和模式提示窗
+描边统一为直角，内部候选高亮/强调条圆角保持原样。外框半径由 renderer 的环境服务
+提供给 backend，避免背景与描边形状不一致。保留 XAML/DirectComposition 直接呈现，
+不引入离屏栅格化、逐像素窗口上传或额外绘制窗口；未做性能基准，不宣称已测得耗时改善。
+更新现有测试验证直角 fallback 的背景、描边及原生 HWND 无 region。
+x64 UI-only 回归 151 项通过、5 项预期忽略，包含隐藏 XAML 原生测试；
+x64 host/UI Release 构建通过，产物位于 `target/x86_64-pc-windows-msvc/release/`。
+格式与 diff 空白检查通过；本批未做桌面外观和实际性能验收。
+下一步桌面核对 Windows 10 直角外框和 Windows 11 原生圆角。根目录 EXE、用户配置未覆盖。
+
+2026-12-26 eleven 外层圆角修正：用户反馈内部背景有圆角、外部窗口仍是矩形。
+原实现只设置 XAML Border.CornerRadius，没有设置宿主 HWND 形状。现在创建宿主时
+请求 Windows 11 的 DWM `DWMWCP_ROUND`；系统不支持或拒绝时，使用与 XAML 同为
+8 DIP 半径的圆角 window region，同时裁切宿主及 XAML 子窗口。回退 region 按
+窗口尺寸和 DPI 更新并缓存，成功设置后所有权交给 Windows，失败时释放 GDI 资源。
+扩充隐藏原生测试，读取 DWM 属性，并在 Windows 11 上强制覆盖 Windows 10 回退，
+检查 100%/150%/200% DPI、尺寸变化时 HWND region 的角部排除和中心保留。
+本批隐藏原生测试通过，已验证 DWM 属性及上述实际 HWND region；
+格式与 diff 空白检查通过，x64 host/UI Release 构建通过，产物位于
+`target/x86_64-pc-windows-msvc/release/`；传输测试 18 项通过、2 项预期忽略，
+legacy/win10/abc/eleven 四个独立 UI 快照、重载和退出 smoke 均通过。
+尚未桌面验收抗锯齿和真实跨屏切换。
+下一步在 Windows 10/11 桌面核对外层轮廓与内部背景一致。根目录 EXE、用户配置未覆盖。
+
+2026-12-26 Windows 11 风格后端：新增 `eleven`，参考相邻 weasel-rs
+`themes/eleven`，接入现有 backend→RenderScene→shell renderer 架构。
+`XamlIslandRenderer` 使用 WinRT `DesktopWindowXamlSource` 和 XAML 视觉树，
+由系统维护 DirectComposition 合成树。支持横向换行候选、序号、注释、强调色短条、
+点选、翻页、滚轮和中英文模式提示；`[backends.eleven]` 提供字体、字号、宽度、
+明暗及颜色配置，接入 schema、control patch、托盘选择和热重载。
+UI 入口保留 MTA 引导，消息循环在专用 STA 线程执行，线程级 XAML manager 保留到退出；
+场景替换保留事件根和
+指针捕获。文本使用 XAML Measure；生成绑定位于 OUT_DIR，依赖统一为 windows 0.101。
+原生测试发现测试 EXE 缺少 maxversiontested 导致 XAML 初始化失败，补齐兼容 manifest
+后，真实隐藏 Island 创建、混合中文/特殊字符测量、场景替换、隐藏、销毁重建测试通过。
+此前 eleven 布局/交互/配置/scene 定向测试 6 项通过。x64 最终完整回归
+175 项单元测试通过、6 项忽略，3 项真实 librime 集成测试通过，包含 STA 下
+legacy/win10/abc/eleven 原生切换与失败保留、配置 patch 持久化及非法值保留。
+鼠标输入过滤右键，Island 子窗口设置 NOACTIVATE，STATIC 宿主显式返回 HTCLIENT
+防止鼠标穿透，隐藏原生测试验证命中返回值。x64 host/UI Release 构建通过，
+产物位于 `target/x86_64-pc-windows-msvc/release/`。独立进程 smoke 曾发现入口主线程
+`CoInitializeEx(STA)` 阻塞，缓冲诊断确认阻塞发生在 IPC/renderer 创建前；改为 MTA
+引导后启动专用 UI STA，移除临时诊断代码后 legacy/win10/abc/eleven 四个独立 UI
+快照、重载、优雅退出 smoke 连续两轮通过。传输回归 18 项通过、2 项预期忽略。
+第三方许可校验、格式与 diff 空白检查通过。
+
+所有后端声明最低系统要求：legacy/win10/abc 为 Windows 10 1703 build 15063，
+eleven 为 Windows 10 1903 build 18362；通过 RtlGetVersion 查询，在创建、重载及
+控制面切换前校验。失败保留旧 backend，并通过响应交由 host 托盘气泡提示，
+菜单状态按 UI 响应更新；系统抑制气泡时查看日志。`list_backends` 返回 requirements。
+不支持的 active backend 字段或非法值拒绝加载。
+
+限制：尚未实现 AcrylicBrush、表情入口、独立预编辑或非中英文 AUX；背景为半透明
+纯色。超高候选列表按工作区高度裁切，无内部滚动；极窄工作区仍受面板最小控件宽度
+约束。尚未做真实输入法桌面像素、点击、焦点、多屏 DPI、Windows 10 1903 实机或
+x86/ARM64 验收。根目录 EXE 和用户配置未覆盖。下一步做真实桌面输入、点击、焦点及多屏 DPI 验收。
+
 2026-12-26 ABC 高亮改为字体换色：当前高亮候选不再绘制浅紫背景，保留经典灰色窗口底，
 仅将高亮候选正文改为蓝色（默认 `#0000ff`）；按压态仍优先绘制灰色按钮底。新增
 `[backends.abc] highlight_color` 配置，复用 legacy `ColorValue` 颜色写法（整数或带
@@ -761,4 +893,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 --no-de
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release
 ```
 
-主/UI 的 COM 模型仍分别是 STA/MTA，静态 CRT 设置仍在 `.cargo/config.toml`，不要因迁移恢复动态 CRT 或改回 UI STA。
+本节历史批次主/UI 的 COM 模型分别是 STA/MTA；2026-12-26 eleven 批次保留 UI 入口
+MTA 引导，将消息循环移到专用 STA 线程，详见本文顶部。静态 CRT 设置仍在
+`.cargo/config.toml`，不要因迁移恢复动态 CRT。
