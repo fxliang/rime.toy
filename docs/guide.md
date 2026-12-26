@@ -440,7 +440,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Relea
 
 Windows 构建需具备 Rust MSVC、目标架构的 Visual Studio C++ 工具链与 Windows SDK、供 bindgen 使用的 libclang、7-Zip 24 或更新版的 `7z.exe`（旧版无法解压 ARM64 包中的部分文件）。脚本在 PATH 中优先选取新版 7-Zip。编译工具在构建主机执行，librime DLL/导入库和最终程序属于目标架构。测试脚本也支持 `-Target`；交叉编译测试可加 `-NoRun`，实际运行须在能运行目标架构程序的环境中完成。
 
-GitHub Actions 始终从官方 Release 下载，不使用本地 URL 代理。仅在本地需要时，给准备脚本传 `-Proxy "https://gh-proxy.com/"`，或在当前 shell 设置 `$env:RIME_TOY_GITHUB_PROXY = "https://gh-proxy.com/"` 后运行构建脚本；此 URL 前缀只包裹官方资产地址，不改变版本与校验值。CI 忽略该环境变量，显式传 `-Proxy` 则报错。
+GitHub Actions 始终从官方 Release 下载。需要 URL 前缀代理时，可给准备脚本传 `-Proxy "<代理 URL 前缀>"`，或设置 `RIME_TOY_GITHUB_PROXY` 后运行构建脚本；代理只包裹官方资产地址，不改变版本与校验值。CI 忽略该环境变量，显式传 `-Proxy` 则报错。
 
 构建与测试脚本临时设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，退出时恢复原值，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不再固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述脚本。
 

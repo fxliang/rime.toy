@@ -72,7 +72,7 @@ Presentation 包含 revision 与四个导航方向，必须是 up/down/left/righ
 
 ReloadConfig 是独立控制消息，可重复合并，不需要提高 model revision。UI 继续自行校验配置，成功才替换；错误保留旧样式。Shutdown 优先于尚未开始的快照，但不抢占已经写入的帧；发送完后等待 peer 关闭或最多 500ms，再断开。
 
-## I/O、队列和本批数值
+## I/O、队列和资源限制
 
 每条连接一个后台 worker，用独立 OVERLAPPED/event 同时挂起 read/write；业务端只访问邮箱并触发 event，不等待 pipe。正常空闲和传输通过事件唤醒，没有 8ms 周期轮询；仅连接建立重试保留最多 8ms 间隔。
 
@@ -107,9 +107,8 @@ CI 会先运行生成器，再检查 `src/transport/generated/rime.toy.ui.v1.rs`
 
 生成器输出为 [generated](../src/transport/generated/rime.toy.ui.v1.rs)，适配与校验为 [ui_protocol.rs](../src/transport/ui_protocol.rs)，连接实现为 [named_pipe.rs](../src/transport/named_pipe.rs)。
 
-协议测试脚本已验证 x64、x86 各 17 项传输测试，x64↔x86 测试进程互通，以及
-legacy/win10/abc 三个 backend 的独立隐藏 UI 快照、重载和正常关闭。脚本只在临时目录
-使用示例配置，不启动输入 host、不修改正在使用的配置或根目录 EXE；隐藏窗口验证
-不代表真实输入/点击验收。
+协议测试脚本覆盖 x86/x64 传输、双向跨位数互通，以及 legacy/win10/abc/eleven
+和两个 WASM 示例的独立 UI 快照、重载和正常关闭，包含带候选切换。
+测试使用临时配置及隐藏窗口，不代表真实输入或桌面点击验收。
 
-本批实际编译/测试结果与桌面限制记录在 [UI 迁移进度](ui-migration.md)。历史实验数据仍见各自报告，不能用于证明生产按键延迟或桌面验收。后续 schema 变更必须保留本批握手字节夹具，并扩展独立历史类型的互通测试。
+验证状态与桌面限制见 [UI 迁移状态](ui-migration.md)。编码实验数据见各自报告，不用于证明生产按键延迟。后续 schema 变更须保留已发布的握手字节夹具，并扩展独立历史类型的互通测试。

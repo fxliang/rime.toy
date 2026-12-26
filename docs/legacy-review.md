@@ -1,8 +1,8 @@
 # Legacy 兼容与正确性复核
 
-日期：2026-12-24，第三十七批之后。范围为当前 legacy backend、UI 基座、Windows 事件和图形资源，以及相邻 `rime.toy/WeaselUI` 的实际消费逻辑。TSF 和已确认不迁移的 display_tray_icon 不重复计入缺口。本次为审查，没有修改生产实现或重新构建 Release。
+范围为 legacy backend、UI 基座、Windows 事件和图形资源，对照原版 `rime.toy/WeaselUI`。下文保留最初审查的故障机制与复现依据；前四类问题已有修复，当前状态见文末。源码行号对应审查时版本。
 
-## 确认的问题
+## 审查发现
 
 ### 1. P1：设备丢失后的 DirectComposition 重建失败
 
@@ -52,15 +52,15 @@
   cargo.exe test --no-default-features --features ui-runtime --test legacy_audit_probe --quiet -- --test-threads=1
   ```
 
-- 实际运行五项，全部按预期暴露当前缺陷：快速释放、dirty 时 Cancel、新编码保留旧按压、编码区滚轮、重复 HWND 的 DComp target。DComp 复现同时验证释放旧 target 后可重新创建；没有模拟真实显卡掉线。
+- 修复前的复现覆盖快速释放、dirty 时 Cancel、新编码保留旧按压、编码区滚轮、重复 HWND 的 DComp target。DComp 复现同时验证释放旧 target 后可重新创建；没有模拟真实显卡掉线。该源码保留历史缺陷断言，不作为当前版本应通过的回归集。
 - 四项 UI 状态复现通过实际 LegacyBackend / UiSession 执行；图形宿主只记录显示列表，不创建桌面候选窗口。没有安装全局 hook，没有访问引擎、用户配置、屏幕截图或剪贴板。
 - 原版样式主字段、配色角色、六布局入口、preview 三模式、字体修饰、标记/翻页、深浅色选择、schema/app 覆盖均有对应入口；“字段已接入”不代表所有几何/视觉和异常路径已完成兼容。
 - 仍需桌面验收的项目：按下/释放与截图/hover 的组合、多屏 DPI/工作区变化后的主动刷新、故障重绘、特殊字体 shaping/裁切、全屏和上翻组合。注入 caret 和系统 IME 属于 host 定位/协作，不把它们的未验收状态混写为 legacy 样式缺口。
-- 建议顺序：先修设备重建和按压事件状态机，再补组字身份约束、面板滚轮范围，最后同步逐角圆角并做像素验收。
+- 剩余工作为逐角圆角规则及真实桌面组合验收。
 
-## 后续修复记录
+## 当前修复状态
 
-本报告记录的问题在后续批次中已有部分修复：
+已完成以下修复：
 
 - DComp 设备重建现在先解除并释放旧 `IDCompositionTarget`，再对同一 HWND
   调用 `CreateTargetForHwnd`；新增连续重建原生测试。真实设备移除后的桌面恢复

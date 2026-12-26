@@ -171,7 +171,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
   渲染技术而非后端风格。
   `eleven` 使用 `XamlIslandRenderer`：通过 `DesktopWindowXamlSource` 托管
   WinRT XAML 视觉树，由系统维护 DirectComposition 合成树。UI 入口以 MTA 引导，
-  持有 COM 生命周期并等待专用 STA 消息线程退出，避免本机入口 STA 初始化阻塞；
+  持有 COM 生命周期并等待专用 STA 消息线程退出；
   `WindowsXamlManager` 在线程级共享至退出，避免切换后无法重新初始化；source、
   事件订阅和窗口则归 shell renderer 所有。根节点在场景更新时保留，以维持指针捕获；
   文本通过 XAML Measure 获取 DesiredSize。生成绑定只写入 OUT_DIR。

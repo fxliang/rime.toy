@@ -2,9 +2,8 @@
 
 ## 现象与代码证据
 
-用户反馈：同一份用户目录在开发机正常；故障机空格有时直接进入目标应用，没有选词
-上屏。开发机也观察到锁屏解锁后偶发无法输入。尚未取得故障现场的逐键日志，以下
-代码问题不能直接等同于该用户故障的唯一根因。
+已收到空格偶发直接进入目标应用、未选词上屏，以及锁屏解锁后偶发无法输入的反馈。
+尚未取得空格直出时的逐键日志，以下代码问题不能直接等同于该现象的唯一根因。
 
 - 空格已明确映射为 Rime keysym `0x20`，不依赖 `ToUnicodeEx`。
 - 原 Rust hook 仅靠事件维护修饰键。Win+L 后在锁屏界面释放 Win，普通桌面的 hook
@@ -14,7 +13,7 @@
 - 原逐键日志没有修饰键、注入 flags 和提交长度，SendInput 返回值也没有检查，
   无法区分放行与提交注入失败。
 
-## 本次修复
+## 修复
 
 - 在 hook 事件转换前清除系统已确认松开的修饰键，保留当前事件和被 hook 拦截的
   修饰键按下状态；不根据旧异步状态覆盖当前按下/释放。
@@ -44,25 +43,9 @@
 
 ## 验证边界
 
-2026-12-26，在 Windows x86_64 MSVC 上执行：
-
-```text
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 --lib host::keyboard::tests -- --test-threads=1
-结果：7 passed，0 failed。
-
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 --lib host:: -- --test-threads=1
-结果：71 passed，0 failed，4 ignored（已有的独立辅助进程 fixture）。
-
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release
-结果：host/UI release 构建成功。
-```
-
-试用产物位于 `target/x86_64-pc-windows-msvc/release/rime.toy.exe`，
-同目录配套 `rime.toy.ui.exe`；根目录运行 EXE 和配置未覆盖。
-
-用户实机反馈：修复版锁屏后重新进入，可以正常输入。该反馈确认本机本次
-锁屏恢复结果；未报告重复次数、具体锁屏方式及其他机器验证，不扩大为所有
-锁屏组合通过。最初用户的偶发空格直出问题仍待故障机复测。
+Windows x64 键盘及 host 回归、host/UI Release 构建通过。
+已有锁屏恢复正常输入的试用反馈；重复切换、完整操作组合和其他机器仍待验收。
+偶发空格直出问题仍需故障现场复测。
 
 覆盖漏抬键后的空格修饰状态、真实按住及被拦截的修饰键、当前事件与异步状态的
 时序、通用左右修饰键映射、外部注入空格与自身 Unicode commit 绕过。
@@ -71,7 +54,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Relea
 待实机验收：
 
 - 组字前/组字中 Win+L，在锁屏界面释放 Win，解锁后重新组字并空格选词，反复测试。
-  用户已确认本机锁屏后恢复正常输入；此完整操作组合与反复测试仍待确认。
 - Ctrl/Alt/左右 Shift/左右 Win 快捷键后松开，再空格选词；真实按住时组合键仍保留。
 - 改键工具注入空格与修饰组合键；普通 Unicode 文本注入不作为 Rime 按键再次处理。
 - 空格、数字选择、鼠标选词对比；分别记录候选是否消失、是否有 commit、目标权限。

@@ -42,7 +42,7 @@
 | 待验收 | 为终端配置 host app_options 与 UI app_styles，切到编辑器再返回 | 模式按进入规则设置、离开恢复；UI 按全局→schema→应用覆盖，无残留 |
 | 待验收 | 同一应用内手动切换中英文；换输入框 | 不反复强制配置值；焦点变化取消旧 composition；规则重新应用仅在重新进入、方案/规则变化等约定时发生 |
 | 待验收 | 组字中 Alt+Tab、鼠标切窗、快速 A→B→A，再输入/点旧候选 | 旧组字/提示隐藏，无旧文字误投；新输入正常；同 HWND 虚拟控件另行记录是否发焦点事件 |
-| 部分验证：用户确认本机锁屏后可正常输入；完整组合待验收 | 组字前/组字中 Win+L，在锁屏界面释放 Win，解锁后重复组字和空格选词 | 无 Win 修饰状态残留；空格按方案选择候选；记录 KEY modifiers/result/commit_units，详见 keyboard-input.md |
+| 部分验证：已有锁屏恢复试用反馈；完整组合待验收 | 组字前/组字中 Win+L，在锁屏界面释放 Win，解锁后重复组字和空格选词 | 无 Win 修饰状态残留；空格按方案选择候选；记录 KEY modifiers/result/commit_units，详见 keyboard-input.md |
 | 待验收 | 左右 Shift/Ctrl/Alt/Win 快捷键后松开并输入，使用改键工具生成空格 | 松开后无残留修饰；实际按住时保留组合键；外部注入虚拟键进入 Rime，自身 Unicode commit 不重复处理 |
 | 待验收 | 保存 app_options 的 true→false→删除 | 不重启 host 即生效；删除恢复进入前值；错误规则保留旧状态 |
 | 待验收 | 改 language、提示时长 1200→0、定位 mouse↔auto | 旧限时提示清除，后续提示使用新配置；定位切换无旧 caret 缓存跳回 |
