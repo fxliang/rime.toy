@@ -501,6 +501,7 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             fullscreen: style.layout.is_fullscreen(),
             antialias_mode: style.antialias_mode,
             corner_style: style.corner_style,
+            explicit_origin: None,
         });
         self.host.set_visible(true)?;
         self.sticky = sticky;

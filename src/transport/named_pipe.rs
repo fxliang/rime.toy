@@ -969,7 +969,7 @@ mod tests {
         let source = std::path::PathBuf::from(
             std::env::var_os("RIME_TEST_UI_EXE").expect("RIME_TEST_UI_EXE"),
         );
-        for backend in ["legacy", "win10"] {
+        for backend in ["legacy", "win10", "abc"] {
             let serial = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

@@ -3,8 +3,8 @@
 use crate::protocol::model::Rect;
 use crate::startup;
 use crate::ui::render::{
-    Color as SceneColor, RenderScene, RendererCapabilities, SceneNode, TextMeasure, TextMetrics,
-    TextWrapMode, UiRenderer,
+    AntialiasMode, Color as SceneColor, RenderScene, RendererCapabilities, SceneNode, SurfaceId,
+    TextAlign, TextMeasure, TextMetrics, TextWrapMode, UiRenderer,
 };
 use std::collections::HashMap;
 use std::os::windows::ffi::OsStrExt;
@@ -12,7 +12,9 @@ use std::path::Path;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, *,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
@@ -33,40 +35,44 @@ fn color_scene(color: SceneColor) -> D2D1_COLOR_F {
     }
 }
 
-pub(crate) struct HwndDirect2DRenderer {
+struct Surface {
     hwnd: HWND,
-    factory: ID2D1Factory,
     target: Option<ID2D1HwndRenderTarget>,
+    origin: (i32, i32),
+    window_rect: Option<(i32, i32, i32, i32)>,
+    pixel_size: (u32, u32),
+    dpi: f32,
+}
+
+pub(crate) struct HwndDirect2DRenderer {
+    surfaces: HashMap<SurfaceId, Surface>,
+    factory: ID2D1Factory,
     write: IDWriteFactory,
     format: IDWriteTextFormat,
     small: IDWriteTextFormat,
     normal_point: f32,
     small_point: f32,
     images: HashMap<String, ID2D1Bitmap>,
-    origin: (i32, i32),
-    window_rect: Option<(i32, i32, i32, i32)>,
-    pixel_size: (u32, u32),
-    dpi: f32,
+    thread: u32,
+    theme: u32,
+    repaint: u32,
     #[cfg(test)]
     suppress_show: bool,
 }
 
 impl HwndDirect2DRenderer {
-    pub(crate) fn new(
-        font_face: &str,
-        font_point: f32,
+    fn create_surface(
+        factory: &ID2D1Factory,
         thread: u32,
         theme: u32,
         repaint: u32,
-    ) -> windows::core::Result<Self> {
+        title: PCWSTR,
+    ) -> windows::core::Result<Surface> {
         unsafe {
-            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let (format, small) = formats(&write, font_face, font_point)?;
             let hwnd = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 w!("STATIC"),
-                w!("rime.toy Windows 10 candidates"),
+                title,
                 WS_POPUP,
                 0,
                 0,
@@ -110,20 +116,49 @@ impl HwndDirect2DRenderer {
                 let _ = DestroyWindow(hwnd);
                 return Err(error);
             }
-            Ok(Self {
+            Ok(Surface {
                 hwnd,
-                factory,
                 target: Some(target),
+                origin: (0, 0),
+                window_rect: None,
+                pixel_size: (1, 1),
+                dpi: 0.0,
+            })
+        }
+    }
+
+    pub(crate) fn new(
+        font_face: &str,
+        font_point: f32,
+        thread: u32,
+        theme: u32,
+        repaint: u32,
+    ) -> windows::core::Result<Self> {
+        unsafe {
+            let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let (format, small) = formats(&write, font_face, font_point)?;
+            let main = Self::create_surface(
+                &factory,
+                thread,
+                theme,
+                repaint,
+                w!("rime.toy Windows 10 candidates"),
+            )?;
+            let mut surfaces = HashMap::new();
+            surfaces.insert(SurfaceId::Main, main);
+            Ok(Self {
+                surfaces,
+                factory,
                 write,
                 format,
                 small,
                 normal_point: font_point,
                 small_point: font_point * 0.75,
                 images: HashMap::new(),
-                origin: (0, 0),
-                window_rect: None,
-                pixel_size: (1, 1),
-                dpi: 0.0,
+                thread,
+                theme,
+                repaint,
                 #[cfg(test)]
                 suppress_show: false,
             })
@@ -143,25 +178,58 @@ impl HwndDirect2DRenderer {
         Ok(())
     }
 
-    pub(crate) fn hide(&mut self) {
-        self.window_rect = None;
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
+    fn ensure_surface(&mut self, surface: SurfaceId) -> windows::core::Result<()> {
+        if self.surfaces.contains_key(&surface) {
+            return Ok(());
+        }
+        let title = match surface {
+            SurfaceId::Main => w!("rime.toy candidates"),
+            SurfaceId::Preedit => w!("rime.toy ABC input"),
+            SurfaceId::Candidates => w!("rime.toy ABC candidates"),
+            SurfaceId::ModeIndicator => w!("rime.toy ABC mode"),
+        };
+        let created =
+            Self::create_surface(&self.factory, self.thread, self.theme, self.repaint, title)?;
+        self.surfaces.insert(surface, created);
+        Ok(())
+    }
+
+    pub(crate) fn hide_surface(&mut self, surface: SurfaceId) {
+        if let Some(window) = self.surfaces.get_mut(&surface) {
+            window.window_rect = None;
+            unsafe {
+                let _ = ShowWindow(window.hwnd, SW_HIDE);
+            }
         }
     }
 }
 
 impl HwndDirect2DRenderer {
-    pub(crate) fn draw_scene(&mut self, scene: &RenderScene) -> windows::core::Result<()> {
-        let target = self.target.as_ref().unwrap().clone();
+    pub(crate) fn draw_scene_with(
+        &mut self,
+        target: &ID2D1HwndRenderTarget,
+        scene: &RenderScene,
+        antialias: AntialiasMode,
+    ) -> windows::core::Result<()> {
         unsafe {
             let brush = target.CreateSolidColorBrush(&color_scene(scene.background), None)?;
+            target.SetTextAntialiasMode(match antialias {
+                AntialiasMode::Default => D2D1_TEXT_ANTIALIAS_MODE_DEFAULT,
+                AntialiasMode::ClearType => D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                AntialiasMode::Grayscale => D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                AntialiasMode::Aliased => D2D1_TEXT_ANTIALIAS_MODE_ALIASED,
+            });
+            target.SetAntialiasMode(if antialias == AntialiasMode::Aliased {
+                D2D1_ANTIALIAS_MODE_ALIASED
+            } else {
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE
+            });
             target.BeginDraw();
             target.Clear(Some(&color_scene(scene.background)));
             let draw_result = scene
                 .nodes
                 .iter()
-                .try_for_each(|node| self.draw_node(&target, &brush, node));
+                .try_for_each(|node| self.draw_node(target, &brush, node));
             let end_result = target.EndDraw(None, None);
             draw_result?;
             end_result
@@ -191,128 +259,148 @@ impl HwndDirect2DRenderer {
         Ok((dpi_x.max(1) as f32 / 96.0, info.rcWork))
     }
 
-    fn present(
+    fn present_surface(
         &mut self,
+        surface_id: SurfaceId,
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> windows::core::Result<()> {
+        self.ensure_surface(surface_id)?;
         let (scale, work) = self.environment(presentation.input_position)?;
         let width = (presentation.size.0 * scale).ceil().max(1.0) as i32;
         let height = (presentation.size.1 * scale)
             .ceil()
             .max(1.0)
             .min((work.bottom - work.top) as f32) as i32;
-        let (x, y) = place(
-            presentation.panel_position,
-            presentation.input_position,
-            width,
-            height,
-            work,
-        );
+        let (x, y) = match presentation.explicit_origin {
+            Some(origin) => origin,
+            None => place(
+                presentation.panel_position,
+                presentation.input_position,
+                width,
+                height,
+                work,
+            ),
+        };
         let rect = (x, y, width, height);
-        if self.window_rect != Some(rect) {
-            startup::event(format_args!(
-                "UI WINDOW POS backend=win10 old={:?} new={rect:?}",
-                self.window_rect
-            ));
-            unsafe {
-                SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    x,
-                    y,
-                    width,
-                    height,
-                    SWP_NOACTIVATE | SWP_NOREDRAW,
-                )?;
-            }
-            self.window_rect = Some(rect);
-            self.origin = (x, y);
-        }
         let size = D2D_SIZE_U {
             width: width as u32,
             height: height as u32,
         };
         let dpi = scale * 96.0;
-        if let Some(target) = &self.target {
-            if (self.dpi - dpi).abs() > f32::EPSILON {
+        let factory = self.factory.clone();
+        let mut clear_images = false;
+        let mut resize_error = None;
+        {
+            let surface = self.surfaces.get_mut(&surface_id).unwrap();
+            if surface.window_rect != Some(rect) {
+                startup::event(format_args!(
+                    "UI WINDOW POS surface={surface_id:?} old={:?} new={rect:?}",
+                    surface.window_rect
+                ));
                 unsafe {
-                    target.SetDpi(dpi, dpi);
+                    SetWindowPos(
+                        surface.hwnd,
+                        Some(HWND_TOPMOST),
+                        x,
+                        y,
+                        width,
+                        height,
+                        SWP_NOACTIVATE | SWP_NOREDRAW,
+                    )?;
                 }
-                self.dpi = dpi;
+                surface.window_rect = Some(rect);
+                surface.origin = (x, y);
             }
-            if self.pixel_size != (size.width, size.height) {
-                if let Err(error) = unsafe { target.Resize(&size) } {
-                    self.target = None;
-                    self.images.clear();
-                    self.pixel_size = (1, 1);
-                    self.dpi = 0.0;
-                    return Err(error);
+            if surface.target.is_none() {
+                clear_images = true;
+                surface.target =
+                    Some(unsafe { create_hwnd_target(&factory, surface.hwnd, size, dpi)? });
+                surface.pixel_size = (size.width, size.height);
+                surface.dpi = dpi;
+            } else {
+                let target = surface.target.as_ref().unwrap();
+                if (surface.dpi - dpi).abs() > f32::EPSILON {
+                    unsafe {
+                        target.SetDpi(dpi, dpi);
+                    }
+                    surface.dpi = dpi;
                 }
-                self.pixel_size = (size.width, size.height);
+                if surface.pixel_size != (size.width, size.height) {
+                    if let Err(error) = unsafe { target.Resize(&size) } {
+                        surface.target = None;
+                        surface.pixel_size = (1, 1);
+                        surface.dpi = 0.0;
+                        clear_images = true;
+                        resize_error = Some(error);
+                    } else {
+                        surface.pixel_size = (size.width, size.height);
+                    }
+                }
             }
-        } else {
-            self.images.clear();
-            self.target = Some(unsafe {
-                self.factory.CreateHwndRenderTarget(
-                    &D2D1_RENDER_TARGET_PROPERTIES {
-                        dpiX: dpi,
-                        dpiY: dpi,
-                        pixelFormat: D2D1_PIXEL_FORMAT {
-                            alphaMode: D2D1_ALPHA_MODE_IGNORE,
-                            ..Default::default()
-                        },
-                        ..Default::default()
-                    },
-                    &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                        hwnd: self.hwnd,
-                        pixelSize: size,
-                        presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                    },
-                )?
-            });
-            self.pixel_size = (size.width, size.height);
-            self.dpi = dpi;
         }
-        if let Err(error) = self.draw_scene(scene) {
-            self.target = None;
+        if clear_images {
             self.images.clear();
-            self.pixel_size = (1, 1);
-            self.dpi = 0.0;
+        }
+        if let Some(error) = resize_error {
+            return Err(error);
+        }
+        let mut target = self
+            .surfaces
+            .get(&surface_id)
+            .unwrap()
+            .target
+            .clone()
+            .unwrap();
+        if let Err(error) = self.draw_scene_with(&target, scene, presentation.antialias_mode) {
+            if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+                surface.target = None;
+                surface.pixel_size = (1, 1);
+                surface.dpi = 0.0;
+            }
+            self.images.clear();
             if error.code() == D2DERR_RECREATE_TARGET {
-                unsafe {
-                    self.target = Some(self.factory.CreateHwndRenderTarget(
-                        &D2D1_RENDER_TARGET_PROPERTIES {
-                            dpiX: dpi,
-                            dpiY: dpi,
-                            ..Default::default()
-                        },
-                        &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                            hwnd: self.hwnd,
-                            pixelSize: size,
-                            presentOptions: D2D1_PRESENT_OPTIONS_NONE,
-                        },
-                    )?);
+                let hwnd = self.surfaces.get(&surface_id).unwrap().hwnd;
+                target = unsafe { create_hwnd_target(&factory, hwnd, size, dpi)? };
+                if let Some(surface) = self.surfaces.get_mut(&surface_id) {
+                    surface.target = Some(target.clone());
+                    surface.pixel_size = (size.width, size.height);
+                    surface.dpi = dpi;
                 }
-                self.pixel_size = (size.width, size.height);
-                self.dpi = dpi;
-                self.draw_scene(scene)?;
+                self.draw_scene_with(&target, scene, presentation.antialias_mode)?;
             } else {
                 return Err(error);
             }
         }
+        let hwnd = self.surfaces.get(&surface_id).unwrap().hwnd;
         #[cfg(test)]
         let show = !self.suppress_show;
         #[cfg(not(test))]
         let show = true;
         if show {
             unsafe {
-                if !IsWindowVisible(self.hwnd).as_bool() {
-                    let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                if !IsWindowVisible(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
             }
         }
         Ok(())
+    }
+
+    fn repaint_surface(
+        &mut self,
+        surface_id: SurfaceId,
+        scene: &RenderScene,
+        antialias: AntialiasMode,
+    ) -> windows::core::Result<()> {
+        let target = self
+            .surfaces
+            .get(&surface_id)
+            .and_then(|surface| surface.target.clone())
+            .ok_or_else(|| {
+                windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
+            })?;
+        self.draw_scene_with(&target, scene, antialias)
     }
 
     #[allow(unsafe_op_in_unsafe_fn)]
@@ -389,7 +477,7 @@ impl HwndDirect2DRenderer {
                 color: foreground,
                 flow,
                 line_spacing: _,
-                caret: _,
+                caret,
             } => {
                 brush.SetColor(&color_scene(*foreground));
                 let value: Vec<u16> = text.encode_utf16().collect();
@@ -418,6 +506,11 @@ impl HwndDirect2DRenderer {
                 if let TextWrapMode::Character(limit) | TextWrapMode::WholeWord(limit) = flow.wrap {
                     layout.SetMaxWidth(limit.max(1.0))?;
                 }
+                layout.SetTextAlignment(match font.align {
+                    TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
+                    TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                    TextAlign::Trailing => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                })?;
                 target.DrawTextLayout(
                     windows_numerics::Vector2 {
                         x: bounds.x,
@@ -427,6 +520,28 @@ impl HwndDirect2DRenderer {
                     brush,
                     D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 );
+                if let Some(caret) = caret {
+                    let mut x = 0.0;
+                    let mut y = 0.0;
+                    let mut metrics = DWRITE_HIT_TEST_METRICS::default();
+                    layout.HitTestTextPosition(
+                        caret.position,
+                        false,
+                        &mut x,
+                        &mut y,
+                        &mut metrics,
+                    )?;
+                    brush.SetColor(&color_scene(caret.color));
+                    target.FillRectangle(
+                        &rect(Rect {
+                            x: bounds.x + x,
+                            y: bounds.y + 1.0,
+                            width: 2.0,
+                            height: (bounds.height - 2.0).max(1.0),
+                        }),
+                        brush,
+                    );
+                }
             }
             SceneNode::Image {
                 rect: bounds,
@@ -598,18 +713,25 @@ impl UiRenderer for HwndDirect2DRenderer {
 
     fn present(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
-        HwndDirect2DRenderer::present(self, scene, presentation)
+        self.present_surface(surface, scene, presentation)
     }
 
     fn repaint(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
-        _presentation: crate::ui::render::RenderPresentation,
+        presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
-        self.draw_scene(scene)
+        self.repaint_surface(surface, scene, presentation.antialias_mode)
+    }
+
+    fn hide(&mut self, surface: SurfaceId) -> Result<(), Self::Error> {
+        self.hide_surface(surface);
+        Ok(())
     }
 }
 
@@ -619,7 +741,10 @@ impl HwndDirect2DRenderer {
     }
 
     pub(crate) fn window_origin(&self) -> (i32, i32) {
-        self.origin
+        self.surfaces
+            .get(&SurfaceId::Main)
+            .map(|surface| surface.origin)
+            .unwrap_or_default()
     }
 }
 
@@ -630,15 +755,30 @@ impl HwndDirect2DRenderer {
     }
 
     pub(crate) fn hwnd(&self) -> HWND {
-        self.hwnd
+        self.surfaces[&SurfaceId::Main].hwnd
+    }
+
+    pub(crate) fn surface_hwnd(&self, surface: SurfaceId) -> Option<HWND> {
+        self.surfaces.get(&surface).map(|window| window.hwnd)
+    }
+
+    pub(crate) fn surface_origin(&self, surface: SurfaceId) -> Option<(i32, i32)> {
+        self.surfaces.get(&surface).map(|window| window.origin)
     }
 
     pub(crate) fn has_target(&self) -> bool {
-        self.target.is_some()
+        self.surfaces
+            .get(&SurfaceId::Main)
+            .is_some_and(|surface| surface.target.is_some())
     }
 
     pub(crate) fn clear_target(&mut self) {
-        self.target = None;
+        for surface in self.surfaces.values_mut() {
+            surface.target = None;
+            surface.pixel_size = (1, 1);
+            surface.dpi = 0.0;
+        }
+        self.images.clear();
     }
 
     pub(crate) fn has_image(&self, key: &str) -> bool {
@@ -648,9 +788,37 @@ impl HwndDirect2DRenderer {
 
 impl Drop for HwndDirect2DRenderer {
     fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
+        for surface in self.surfaces.values() {
+            unsafe {
+                let _ = DestroyWindow(surface.hwnd);
+            }
         }
+    }
+}
+
+unsafe fn create_hwnd_target(
+    factory: &ID2D1Factory,
+    hwnd: HWND,
+    size: D2D_SIZE_U,
+    dpi: f32,
+) -> windows::core::Result<ID2D1HwndRenderTarget> {
+    unsafe {
+        factory.CreateHwndRenderTarget(
+            &D2D1_RENDER_TARGET_PROPERTIES {
+                dpiX: dpi,
+                dpiY: dpi,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd,
+                pixelSize: size,
+                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+            },
+        )
     }
 }
 

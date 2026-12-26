@@ -6,7 +6,7 @@ use crate::protocol::model::{Rect, SchemaIcons};
 use crate::startup::{self, measure};
 use crate::ui::render::{
     AntialiasMode, Color as SceneColor, CornerStyle, FontSpec as SceneFontSpec, RenderPresentation,
-    RenderScene, RendererCapabilities as SceneRendererCapabilities, SceneNode,
+    RenderScene, RendererCapabilities as SceneRendererCapabilities, SceneNode, SurfaceId,
     TextMeasure as SceneTextMeasure, TextMetrics as SceneTextMetrics, UiRenderer,
 };
 use crate::ui::renderers::text::{
@@ -1221,17 +1221,31 @@ impl UiRenderer for DirectCompositionRenderer {
 
     fn present(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
+        if surface != SurfaceId::Main {
+            return Err(Error::new(
+                windows::Win32::Foundation::E_INVALIDARG,
+                "DirectComposition renderer only supports the main surface",
+            ));
+        }
         self.present_surface(presentation, SurfaceContent::Scene(scene))
     }
 
     fn repaint(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
+        if surface != SurfaceId::Main {
+            return Err(Error::new(
+                windows::Win32::Foundation::E_INVALIDARG,
+                "DirectComposition renderer only supports the main surface",
+            ));
+        }
         // A local repaint may change the frame size (hover/press decoration),
         // so it shares the resize/placement path; unchanged rects skip SetWindowPos.
         self.present_surface(presentation, SurfaceContent::Scene(scene))

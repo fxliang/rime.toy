@@ -412,6 +412,7 @@ impl UiBackend for Win10Backend {
             fullscreen: false,
             antialias_mode: Default::default(),
             corner_style: Default::default(),
+            explicit_origin: None,
         });
         self.visible = true;
         Ok(())
@@ -458,6 +459,7 @@ mod tests {
     use crate::protocol::view::HostUiPort;
     use crate::transport::local::local_ui_link;
     use crate::ui::UiSession;
+    use crate::ui::render::SurfaceId;
     use crate::ui::render::UiRenderer;
     use windows::Win32::UI::WindowsAndMessaging::{
         IsWindow, IsWindowVisible, MSG, PM_NOREMOVE, PeekMessageW, WM_APP,
@@ -511,9 +513,9 @@ mod tests {
                 scene.validate(renderer.capabilities()).map_err(|message| {
                     windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), message)
                 })?;
-                UiRenderer::present(&mut *renderer, &scene, presentation)?;
+                UiRenderer::present(&mut *renderer, SurfaceId::Main, &scene, presentation)?;
             } else {
-                self.renderer.borrow_mut().hide();
+                UiRenderer::hide(&mut *self.renderer.borrow_mut(), SurfaceId::Main)?;
             }
             Ok(())
         }
@@ -661,7 +663,7 @@ mod tests {
         {
             let mut renderer = session.ui_mut().backend_mut().renderer.borrow_mut();
             scene.validate(renderer.capabilities()).unwrap();
-            UiRenderer::present(&mut *renderer, &scene, presentation)?;
+            UiRenderer::present(&mut *renderer, SurfaceId::Main, &scene, presentation)?;
             assert!(renderer.has_image(&image_path));
         }
         assert!(

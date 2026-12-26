@@ -44,6 +44,18 @@ pub trait UiBackend {
     fn render_presentation(&self) -> Option<render::RenderPresentation> {
         None
     }
+    /// Multi-window backends return every visible surface. Single-window
+    /// backends inherit a main surface constructed from the two methods above.
+    fn render_surfaces(&self) -> Vec<render::RenderSurface> {
+        match (self.render_scene(), self.render_presentation()) {
+            (Some(scene), Some(presentation)) => vec![render::RenderSurface {
+                id: render::SurfaceId::Main,
+                scene,
+                presentation,
+            }],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// Screen coordinates supplied by the platform; interpretation belongs to the view.

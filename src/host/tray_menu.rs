@@ -135,12 +135,13 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
         Item::Submenu(t(["Position", "候选窗位置", "候選窗位置"]), positions),
         Item::Submenu(
             t(["UI backend", "UI 后端", "UI 後端"]),
-            ["legacy", "win10"]
+            ["legacy", "win10", "abc"]
                 .into_iter()
                 .map(|backend| {
                     let label = match backend {
                         "legacy" => ["Legacy", "Legacy（兼容）", "Legacy（相容）"],
                         "win10" => ["Windows 10", "Windows 10", "Windows 10"],
+                        "abc" => ["ABC", "智能 ABC", "智慧 ABC"],
                         _ => unreachable!(),
                     };
                     action(
@@ -300,6 +301,7 @@ mod tests {
             Command::Language("en"),
             Command::Backend("legacy"),
             Command::Backend("win10"),
+            Command::Backend("abc"),
         ] {
             assert!(
                 actions.iter().any(|(item, _, _)| **item == command),

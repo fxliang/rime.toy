@@ -178,7 +178,7 @@ mod tests {
                 .iter()
                 .any(|node| matches!(node, SceneNode::Shadow { .. }))
         );
-        host.present(&scene, presentation)?;
+        host.present(crate::ui::render::SurfaceId::Main, &scene, presentation)?;
         host.set_visible(false)?;
         Ok(())
     }

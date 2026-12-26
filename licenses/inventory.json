@@ -226,6 +226,13 @@
       "checksum": "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
     },
     {
+      "name": "prost-types",
+      "version": "0.14.6",
+      "license": "Apache-2.0",
+      "repository": "https://github.com/tokio-rs/prost",
+      "checksum": "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
+    },
+    {
       "name": "quote",
       "version": "1.0.47",
       "license": "MIT OR Apache-2.0",
@@ -556,7 +563,7 @@
     }
   ],
   "inputs": {
-    "Cargo.lock": "c940c711af516ec2eacc8682ce603e97a2678dbdc3a42ad392a8c3368b883f9c",
+    "Cargo.lock": "da58633a2685615327534907e5efd95b1e9e7b0402349b904eb1a74de8e58fa1",
     "scripts/librime-assets.json": "004fe696edfd98e96b491f564b6445fe9083f10d87d6f12daf11fdade6cd9570",
     "licenses/sources.json": "4d0ae0049abdd18073390cbd638c2d9664099110e836914ace5b322904921b79",
     "shared/bopomofo.schema.yaml": "b98e3fbd6f63a3c8a2aeb5a81727a22f7b25c869c0e8b328af2565a8cae7c4f7",
@@ -614,9 +621,9 @@
     "shared/zhuyin.yaml": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be"
   },
   "files": {
-    "THIRD-PARTY-NOTICES.md": "d2c55157ea1cedfa0eb279b08bc00c3450a8113f047bc28f7c191bf59c345181",
-    "licenses/rust.md": "7dfc71b73267205351f0b39bdb990bc288a75f37b6be21d395769738595aef6e",
-    "licenses/rust.txt": "bf19a80de491f69e38f54b882485efe544bd260bfc74a03d2d36b9eb82677b83",
+    "THIRD-PARTY-NOTICES.md": "adbaa298357d9a35fd968c618ce22099fead310d3a421dca08ce9a6c5c8f02d5",
+    "licenses/rust.md": "cfc994094bf6184969adb123e003c06da3b6bd1f9a63519938ca814c120f2fb6",
+    "licenses/rust.txt": "6a223141c7940f177cf82c573c2c1fb45b95fa609ae2fb3533d6c46e82105f1d",
     "licenses/upstream.json": "d9264a550565c23db0ec95010ecefc436311f3f6ddac1aced0e8c72fb452f29e",
     "licenses/weasel-rs.txt": "9bf6d304ec950f26d864b3ccb184feea57247a796db35c707f4c7488cf84ed08",
     "licenses/native/librime.txt": "f67d27a6d2d586fcfed4b4c886a83747095396a39b6641e18e855086be2ec400",

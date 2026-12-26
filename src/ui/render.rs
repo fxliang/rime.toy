@@ -39,6 +39,15 @@ pub struct FontFaceSpec {
     pub stretch: Option<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Leading,
+    Center,
+    Trailing,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FontSpec {
     pub family: String,
@@ -48,6 +57,8 @@ pub struct FontSpec {
     /// Ordered codepoint-range fallbacks. Empty means use `family` only.
     #[serde(default)]
     pub faces: Vec<FontFaceSpec>,
+    #[serde(default)]
+    pub align: TextAlign,
 }
 
 impl Default for FontSpec {
@@ -58,6 +69,7 @@ impl Default for FontSpec {
             weight: 400,
             italic: false,
             faces: Vec::new(),
+            align: TextAlign::Leading,
         }
     }
 }
@@ -353,6 +365,34 @@ pub enum CornerStyle {
 
 /// Renderer-independent window presentation request. Backends provide logical
 /// intent and anchor geometry; the renderer owns monitor/DPI/window mechanics.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceId {
+    #[default]
+    Main,
+    Preedit,
+    Candidates,
+    ModeIndicator,
+}
+
+impl SurfaceId {
+    pub const ALL: [Self; 4] = [
+        Self::Main,
+        Self::Preedit,
+        Self::Candidates,
+        Self::ModeIndicator,
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderSurface {
+    pub id: SurfaceId,
+    pub scene: RenderScene,
+    pub presentation: RenderPresentation,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RenderPresentation {
     pub size: (f32, f32),
@@ -362,6 +402,10 @@ pub struct RenderPresentation {
     pub fullscreen: bool,
     pub antialias_mode: AntialiasMode,
     pub corner_style: CornerStyle,
+    /// Physical screen pixels computed by the backend, used by multi-window
+    /// styles. `None` lets the renderer place the window from the anchor.
+    #[serde(default)]
+    pub explicit_origin: Option<(i32, i32)>,
 }
 
 /// Renderer supplied by the UI shell. No backend receives a window handle or
@@ -373,6 +417,7 @@ pub trait UiRenderer {
     fn measure_text(&self, request: &TextMeasure) -> Result<TextMetrics, Self::Error>;
     fn present(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
         presentation: RenderPresentation,
     ) -> Result<(), Self::Error>;
@@ -380,16 +425,22 @@ pub trait UiRenderer {
     /// size, DPI, or visibility.
     fn repaint(
         &mut self,
+        surface: SurfaceId,
         scene: &RenderScene,
         presentation: RenderPresentation,
     ) -> Result<(), Self::Error> {
-        self.present(scene, presentation)
+        self.present(surface, scene, presentation)
+    }
+    /// Hide one surface while keeping renderer resources for reuse.
+    fn hide(&mut self, _surface: SurfaceId) -> Result<(), Self::Error> {
+        Ok(())
     }
 }
 
 #[derive(Default)]
 pub struct RecordingRenderer {
     pub scenes: Vec<RenderScene>,
+    pub surfaces: Vec<(SurfaceId, RenderPresentation)>,
 }
 
 impl UiRenderer for RecordingRenderer {
@@ -415,8 +466,14 @@ impl UiRenderer for RecordingRenderer {
         })
     }
 
-    fn present(&mut self, scene: &RenderScene, _: RenderPresentation) -> Result<(), Self::Error> {
+    fn present(
+        &mut self,
+        surface: SurfaceId,
+        scene: &RenderScene,
+        presentation: RenderPresentation,
+    ) -> Result<(), Self::Error> {
         self.scenes.push(scene.clone());
+        self.surfaces.push((surface, presentation));
         Ok(())
     }
 }
@@ -464,7 +521,7 @@ mod tests {
             }],
         };
         renderer
-            .present(&scene, RenderPresentation::default())
+            .present(SurfaceId::Main, &scene, RenderPresentation::default())
             .unwrap();
         assert_eq!(renderer.scenes, [scene]);
     }

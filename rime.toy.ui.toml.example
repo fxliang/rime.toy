@@ -10,6 +10,14 @@ backend = "legacy"
 # max_width = 900
 # theme = "system" # system / light / dark
 
+# 改为 backend = "abc" 可选择仿智能 ABC 风格后端（独立预编辑框、
+# 自动宽高候选窗和独立中英文模式提示窗）。字体为单个系统字体族。
+# [backends.abc]
+# font_face = "SimSun"
+# font_point = 12
+# antialiasing = true
+# show_comment = true
+
 # 可选：应用样式（全局 style → schema_styles → app_styles，原始字段逐层合并）。
 # 按 EXE 文件名精确匹配，忽略大小写；由 host 提供身份，UI 自行选择样式。
 # [backends.legacy.app_styles."WindowsTerminal.exe"]

@@ -108,7 +108,7 @@ CI 会先运行生成器，再检查 `src/transport/generated/rime.toy.ui.v1.rs`
 生成器输出为 [generated](../src/transport/generated/rime.toy.ui.v1.rs)，适配与校验为 [ui_protocol.rs](../src/transport/ui_protocol.rs)，连接实现为 [named_pipe.rs](../src/transport/named_pipe.rs)。
 
 协议测试脚本已验证 x64、x86 各 17 项传输测试，x64↔x86 测试进程互通，以及
-legacy/win10 两个 backend 的独立隐藏 UI 快照、重载和正常关闭。脚本只在临时目录
+legacy/win10/abc 三个 backend 的独立隐藏 UI 快照、重载和正常关闭。脚本只在临时目录
 使用示例配置，不启动输入 host、不修改正在使用的配置或根目录 EXE；隐藏窗口验证
 不代表真实输入/点击验收。
 

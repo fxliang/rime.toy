@@ -13,6 +13,7 @@ pub struct UiConfig {
 pub enum BackendConfig {
     Legacy(LegacyConfig),
     Win10(super::backends::win10::Settings),
+    Abc(super::backends::abc::Settings),
 }
 
 impl Default for UiConfig {
@@ -65,7 +66,7 @@ impl LegacyConfig {
 
 impl UiConfig {
     pub fn backend_settings(path: &Path, backend: &str) -> io::Result<serde_json::Value> {
-        if !matches!(backend, "legacy" | "win10") {
+        if !matches!(backend, "legacy" | "win10" | "abc") {
             return Err(invalid(format!("unsupported UI backend: {backend}")));
         }
         let config = Self::load(path)?;
@@ -82,7 +83,7 @@ impl UiConfig {
         backend: &str,
         patch: &serde_json::Value,
     ) -> io::Result<()> {
-        if !matches!(backend, "legacy" | "win10") {
+        if !matches!(backend, "legacy" | "win10" | "abc") {
             return Err(invalid(format!("unsupported UI backend: {backend}")));
         }
         let original = fs::read_to_string(path).unwrap_or_default();
@@ -122,9 +123,9 @@ impl UiConfig {
     }
 
     pub fn save_backend_selection(path: &Path, backend: &str) -> io::Result<()> {
-        if !matches!(backend, "legacy" | "win10") {
+        if !matches!(backend, "legacy" | "win10" | "abc") {
             return Err(invalid(format!(
-                "unsupported UI backend: {backend} (available: legacy, win10)"
+                "unsupported UI backend: {backend} (available: legacy, win10, abc)"
             )));
         }
         let text = match fs::read_to_string(path) {
@@ -161,10 +162,21 @@ impl UiConfig {
                 settings.validate().map_err(|e| with_path(path, e))?;
                 Ok(BackendConfig::Win10(settings))
             }
+            "abc" => {
+                let settings: super::backends::abc::Settings = config
+                    .backends
+                    .get("abc")
+                    .cloned()
+                    .unwrap_or_else(|| toml::Value::Table(Default::default()))
+                    .try_into()
+                    .map_err(|e| with_path(path, invalid(e)))?;
+                settings.validate().map_err(|e| with_path(path, e))?;
+                Ok(BackendConfig::Abc(settings))
+            }
             name => Err(with_path(
                 path,
                 invalid(format!(
-                    "unsupported UI backend: {name} (available: legacy, win10)"
+                    "unsupported UI backend: {name} (available: legacy, win10, abc)"
                 )),
             )),
         }
@@ -435,6 +447,76 @@ mod tests {
                 .to_string()
                 .contains("available: legacy, win10")
         );
+    }
+
+    #[test]
+    fn abc_backend_uses_independent_validated_settings_and_control_roundtrip() {
+        let file = crate::test_support::SignalFile::new("abc-config");
+        let path = file.path();
+        std::fs::write(path, "backend='abc'").unwrap();
+        let BackendConfig::Abc(settings) = UiConfig::load_backend(path, true).unwrap() else {
+            panic!("wrong backend")
+        };
+        assert_eq!(
+            (
+                settings.font_face.as_str(),
+                settings.font_point,
+                settings.antialiasing
+            ),
+            ("SimSun", 12.0, true)
+        );
+        std::fs::write(
+            path,
+            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false\n[backends.legacy]\nunknown=true",
+        )
+        .unwrap();
+        let BackendConfig::Abc(settings) = UiConfig::load_backend(path, true).unwrap() else {
+            panic!("wrong backend")
+        };
+        assert_eq!(settings.font_face, "Microsoft YaHei");
+        assert_eq!(settings.font_point, 16.0);
+        assert!(!settings.antialiasing);
+        let stored = UiConfig::backend_settings(path, "abc").unwrap();
+        assert_eq!(stored["font_face"], "Microsoft YaHei");
+        assert_eq!(stored["font_point"], 16.0);
+        assert_eq!(stored["antialiasing"], false);
+        UiConfig::apply_backend_settings(
+            path,
+            "abc",
+            &serde_json::json!({"font_face": "SimSun", "font_point": 18.0, "antialiasing": true, "show_comment": false}),
+        )
+        .unwrap();
+        let BackendConfig::Abc(settings) = UiConfig::load_backend(path, true).unwrap() else {
+            panic!("wrong backend")
+        };
+        assert_eq!(
+            (
+                settings.font_face.as_str(),
+                settings.font_point,
+                settings.antialiasing
+            ),
+            ("SimSun", 18.0, true)
+        );
+        assert!(!settings.show_comment);
+        for body in [
+            "antialiasing='no'",
+            "show_comment='no'",
+            "unknown=true",
+            "font_face=''",
+            "font_face=\"   \"",
+            "font_point=5",
+            "font_point=73",
+            "font_point=nan",
+            "font_point='large'",
+        ] {
+            std::fs::write(path, format!("backend='abc'\n[backends.abc]\n{body}")).unwrap();
+            assert!(UiConfig::load_backend(path, true).is_err(), "{body}");
+        }
+        std::fs::write(path, "backend='legacy'").unwrap();
+        UiConfig::save_backend_selection(path, "abc").unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.contains("backend = \"abc\""));
+        assert!(UiConfig::save_backend_selection(path, "rune").is_err());
     }
 
     #[test]

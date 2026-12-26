@@ -390,7 +390,7 @@ TipInstance
 - 旧 UI 点击不会作用于新输入框；
 - UI 重连不会清除有效 composition；
 - 鼠标选词与键盘输入顺序一致；
-- legacy 与 win10 backend 都通过相同的领域协议测试。
+- legacy、win10 与 abc backend 都通过相同的领域协议测试。
 
 ### 阶段 5：异步 suggestion stream
 

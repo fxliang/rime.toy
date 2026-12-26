@@ -77,7 +77,9 @@ Caret 探针继承自原项目的 `src/caret_shellcode.h`，按原项目根目�
 
 独立 `win10` 后端的候选栏比例、配色与交互参考
 [Weasel-RS `themes/ten`](https://github.com/determ1ne/weasel-rs/tree/06f9426b67e9dcf7ae0210621669fa9188328ab1/themes/ten)
-（0.1.10），Copyright (c) 2026, Weasel-RS contributors；
+（0.1.10）；独立 `abc` 后端的经典输入框/候选窗比例、配色、边框和交互同样参考
+[Weasel-RS `themes/abc`](https://github.com/determ1ne/weasel-rs/tree/06f9426b67e9dcf7ae0210621669fa9188328ab1/themes/abc)。
+Copyright (c) 2026, Weasel-RS contributors；
 保留其 [BSD-3-Clause 声明](licenses/weasel-rs.txt)。本项目重新实现窗口、
 model 适配及编码/AUX/换行，不加载上游主题 DLL，不分发 Windows 字体。
 

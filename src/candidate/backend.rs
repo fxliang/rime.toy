@@ -3,10 +3,11 @@ use super::*;
 use crate::protocol::model::{Rect, UiModel};
 use crate::protocol::view::NavigationMap;
 use crate::protocol::view::{UiControlRequest, UiControlResponse};
+use crate::ui::backends::abc::{AbcBackend, AbcServices};
 use crate::ui::backends::legacy::{LegacyBackend, LegacyLayoutServices, WindowsLegacyServices};
 use crate::ui::backends::win10::{Win10Backend, Win10Services};
 use crate::ui::config::{BackendConfig, UiConfig};
-use crate::ui::render::{RenderPresentation, RenderScene, UiRenderer};
+use crate::ui::render::{RenderPresentation, RenderScene, RenderSurface, SurfaceId, UiRenderer};
 use crate::ui::renderers::{DirectCompositionRenderer, HwndDirect2DRenderer};
 use std::cell::RefCell;
 use std::path::Path;
@@ -19,6 +20,10 @@ pub(super) enum Backend {
     },
     Win10 {
         view: Win10Backend,
+        renderer: Rc<RefCell<HwndDirect2DRenderer>>,
+    },
+    Abc {
+        view: AbcBackend,
         renderer: Rc<RefCell<HwndDirect2DRenderer>>,
     },
 }
@@ -52,6 +57,18 @@ impl Backend {
                 let view = Win10Backend::new(settings, services)?;
                 Ok(Self::Win10 { view, renderer })
             }
+            BackendConfig::Abc(settings) => {
+                let renderer = Rc::new(RefCell::new(HwndDirect2DRenderer::new(
+                    &settings.font_face,
+                    settings.font_point,
+                    thread,
+                    WM_THEME,
+                    WM_REPAINT,
+                )?));
+                let services = AbcServices::from_renderer(Rc::clone(&renderer));
+                let view = AbcBackend::new(settings, services)?;
+                Ok(Self::Abc { view, renderer })
+            }
         }
     }
 
@@ -62,6 +79,12 @@ impl Backend {
                 view.set_config(config)?
             }
             (Self::Win10 { view, renderer }, BackendConfig::Win10(settings)) => {
+                renderer
+                    .borrow_mut()
+                    .configure(&settings.font_face, settings.font_point)?;
+                view.configure(settings)?;
+            }
+            (Self::Abc { view, renderer }, BackendConfig::Abc(settings)) => {
                 renderer
                     .borrow_mut()
                     .configure(&settings.font_face, settings.font_point)?;
@@ -79,13 +102,13 @@ impl Backend {
         let result = (|| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             match request.action.as_str() {
                 "list_backends" => Ok(serde_json::to_vec(
-                    &serde_json::json!({ "backends": ["legacy", "win10"] }),
+                    &serde_json::json!({ "backends": ["legacy", "win10", "abc"] }),
                 )?),
                 "get_active_backend" => Ok(serde_json::to_vec(
                     &serde_json::json!({ "backend": self.name() }),
                 )?),
                 "set_active_backend" => {
-                    if !matches!(request.backend.as_str(), "legacy" | "win10") {
+                    if !matches!(request.backend.as_str(), "legacy" | "win10" | "abc") {
                         return Err(format!("unsupported UI backend: {}", request.backend).into());
                     }
                     let old = std::fs::read_to_string(path).unwrap_or_default();
@@ -171,60 +194,67 @@ impl Backend {
         match self {
             Self::Legacy { view, .. } => view.set_dark_mode(dark),
             Self::Win10 { view, .. } => view.set_dark_mode(dark),
+            Self::Abc { .. } => false,
         }
     }
     pub fn capture_target(&self, x: i32, y: i32) -> Option<Rect> {
         match self {
             Self::Legacy { view, .. } => view.capture_target(x, y),
-            Self::Win10 { .. } => None,
+            Self::Win10 { .. } | Self::Abc { .. } => None,
         }
     }
     pub fn presentation_id(&self) -> u64 {
         match self {
             Self::Legacy { view, .. } => view.presentation_id(),
-            Self::Win10 { .. } => 0,
+            Self::Win10 { .. } | Self::Abc { .. } => 0,
         }
     }
     pub fn window_origin(&self) -> (f32, f32) {
         match self {
             Self::Legacy { view, .. } => view.host().window_origin(),
             Self::Win10 { view, .. } => view.window_origin(),
+            Self::Abc { view, .. } => view.window_origin(),
         }
     }
     pub fn capture_to_clipboard(&self, rect: Rect) -> windows::core::Result<()> {
         match self {
             Self::Legacy { renderer, .. } => renderer.borrow().capture_to_clipboard(rect),
-            Self::Win10 { .. } => Err(windows::core::Error::from_hresult(E_NOTIMPL)),
+            Self::Win10 { .. } | Self::Abc { .. } => {
+                Err(windows::core::Error::from_hresult(E_NOTIMPL))
+            }
         }
     }
 }
 
-fn present_scene<R>(
+fn sync_surfaces<R>(
     renderer: &mut R,
-    scene: &RenderScene,
-    presentation: RenderPresentation,
+    surfaces: Vec<RenderSurface>,
+    repaint: bool,
 ) -> Result<(), windows::core::Error>
 where
     R: UiRenderer<Error = windows::core::Error>,
 {
-    scene.validate(renderer.capabilities()).map_err(|message| {
-        windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), message)
-    })?;
-    renderer.present(scene, presentation)
-}
-
-fn repaint_scene<R>(
-    renderer: &mut R,
-    scene: &RenderScene,
-    presentation: RenderPresentation,
-) -> Result<(), windows::core::Error>
-where
-    R: UiRenderer<Error = windows::core::Error>,
-{
-    scene.validate(renderer.capabilities()).map_err(|message| {
-        windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), message)
-    })?;
-    renderer.repaint(scene, presentation)
+    let mut shown = Vec::new();
+    for surface in &surfaces {
+        surface
+            .scene
+            .validate(renderer.capabilities())
+            .map_err(|message| {
+                windows::core::Error::new(windows::core::HRESULT(0x80004005u32 as i32), message)
+            })?;
+        if repaint {
+            renderer.repaint(surface.id, &surface.scene, surface.presentation)?;
+        } else {
+            renderer.present(surface.id, &surface.scene, surface.presentation)?;
+        }
+        shown.push(surface.id);
+    }
+    for id in SurfaceId::ALL {
+        if !shown.contains(&id) {
+            renderer.hide(id)?;
+        }
+    }
+    Ok(())
 }
 
 impl UiBackend for Backend {
@@ -233,27 +263,27 @@ impl UiBackend for Backend {
         match self {
             Self::Legacy { view, .. } => view.name(),
             Self::Win10 { view, .. } => view.name(),
+            Self::Abc { view, .. } => view.name(),
         }
     }
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
         match self {
             Self::Legacy { view, renderer } => {
                 view.update(model)?;
-                if let (Some(scene), Some(presentation)) =
-                    (view.render_scene(), view.render_presentation())
-                {
-                    present_scene(&mut *renderer.borrow_mut(), &scene, presentation)?;
-                }
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)?;
                 Ok(())
             }
             Self::Win10 { view, renderer } => {
                 view.update(model)?;
-                if let Some(presentation) = view.render_presentation() {
-                    let scene = view.render_scene();
-                    present_scene(&mut *renderer.borrow_mut(), &scene, presentation)?;
-                } else {
-                    renderer.borrow_mut().hide();
-                }
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)?;
+                Ok(())
+            }
+            Self::Abc { view, renderer } => {
+                view.update(model)?;
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)?;
                 Ok(())
             }
         }
@@ -262,19 +292,20 @@ impl UiBackend for Backend {
         match self {
             Self::Legacy { view, renderer } => {
                 view.repaint()?;
-                if let (Some(scene), Some(presentation)) =
-                    (view.render_scene(), view.render_presentation())
-                {
-                    repaint_scene(&mut *renderer.borrow_mut(), &scene, presentation)?;
-                }
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)?;
                 Ok(())
             }
             Self::Win10 { view, renderer } => {
                 view.repaint()?;
-                if let Some(presentation) = view.render_presentation() {
-                    let scene = view.render_scene();
-                    repaint_scene(&mut *renderer.borrow_mut(), &scene, presentation)?;
-                }
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)?;
+                Ok(())
+            }
+            Self::Abc { view, renderer } => {
+                view.repaint()?;
+                let surfaces = view.render_surfaces();
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)?;
                 Ok(())
             }
         }
@@ -283,30 +314,46 @@ impl UiBackend for Backend {
         match self {
             Self::Legacy { view, .. } => view.navigation_map(),
             Self::Win10 { view, .. } => view.navigation_map(),
+            Self::Abc { view, .. } => view.navigation_map(),
         }
     }
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
         match self {
             Self::Legacy { view, .. } => view.handle_pointer(event),
             Self::Win10 { view, .. } => view.handle_pointer(event),
+            Self::Abc { view, .. } => view.handle_pointer(event),
         }
     }
     fn take_repaint_request(&mut self) -> bool {
         match self {
             Self::Legacy { view, .. } => view.take_repaint_request(),
             Self::Win10 { view, .. } => view.take_repaint_request(),
+            Self::Abc { view, .. } => view.take_repaint_request(),
         }
     }
     fn render_scene(&self) -> Option<RenderScene> {
         match self {
             Self::Legacy { view, .. } => view.render_scene(),
             Self::Win10 { view, .. } => Some(view.render_scene()),
+            Self::Abc { .. } => self.render_surfaces().into_iter().next().map(|s| s.scene),
         }
     }
     fn render_presentation(&self) -> Option<RenderPresentation> {
         match self {
             Self::Legacy { view, .. } => view.render_presentation(),
             Self::Win10 { view, .. } => view.render_presentation(),
+            Self::Abc { .. } => self
+                .render_surfaces()
+                .into_iter()
+                .next()
+                .map(|s| s.presentation),
+        }
+    }
+    fn render_surfaces(&self) -> Vec<RenderSurface> {
+        match self {
+            Self::Legacy { view, .. } => view.render_surfaces(),
+            Self::Win10 { view, .. } => view.render_surfaces(),
+            Self::Abc { view, .. } => view.render_surfaces(),
         }
     }
 }
@@ -357,6 +404,38 @@ mod tests {
         view.reload_config(file.path())?;
         assert_eq!(view.name(), "win10");
         view.update(&UiModel::default())?;
+        std::fs::write(
+            file.path(),
+            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false",
+        )?;
+        view.reload_config(file.path())?;
+        assert_eq!(view.name(), "abc");
+        view.update(&UiModel::default())?;
+        for text in [
+            "backend='abc'\n[backends.abc]\nunknown=true",
+            "backend='abc'\n[backends.abc]\nantialiasing='no'",
+            "backend='abc'\n[backends.abc]\nfont_face=''",
+            "backend='abc'\n[backends.abc]\nfont_point=0",
+        ] {
+            std::fs::write(file.path(), text)?;
+            assert!(view.reload_config(file.path()).is_err());
+            assert_eq!(view.name(), "abc");
+        }
+        let mut model = UiModel {
+            revision: 1,
+            input_position: Some(Rect {
+                x: 10.0,
+                y: 10.0,
+                width: 1.0,
+                height: 20.0,
+            }),
+            ..Default::default()
+        };
+        model.context.preedit = crate::protocol::model::Text::new("a");
+        view.update(&model)?;
+        let surfaces = UiBackend::render_surfaces(&view);
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].id, SurfaceId::Preedit);
         Ok(())
     }
 }

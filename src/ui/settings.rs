@@ -81,6 +81,15 @@ pub fn schema(backend: &str) -> Option<SettingsSchema> {
                 enumeration("theme", "Theme", "system", &["system", "light", "dark"]),
             ],
         ),
+        "abc" => (
+            "ABC".into(),
+            vec![
+                text("font_face", "Font family", "SimSun"),
+                number("font_point", "Font size", 12.0, 6.0, 72.0),
+                boolean("antialiasing", "Antialiasing", true),
+                boolean("show_comment", "Show comments", true),
+            ],
+        ),
         _ => return None,
     };
     Some(SettingsSchema {
@@ -88,6 +97,49 @@ pub fn schema(backend: &str) -> Option<SettingsSchema> {
         title,
         fields,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abc_schema_exposes_font_and_antialiasing_settings() {
+        let result = self::schema("abc").unwrap();
+        assert_eq!(result.backend, "abc");
+        assert_eq!(
+            result
+                .fields
+                .iter()
+                .map(|field| field.key.as_str())
+                .collect::<Vec<_>>(),
+            ["font_face", "font_point", "antialiasing", "show_comment"]
+        );
+        assert_eq!(
+            result.fields[0].kind,
+            SettingsFieldKind::Text {
+                default: "SimSun".into()
+            }
+        );
+        assert_eq!(
+            result.fields[1].kind,
+            SettingsFieldKind::Number {
+                default: 12.0,
+                min: 6.0,
+                max: 72.0,
+                step: 1.0,
+            }
+        );
+        assert_eq!(
+            result.fields[2].kind,
+            SettingsFieldKind::Boolean { default: true }
+        );
+        assert_eq!(
+            result.fields[3].kind,
+            SettingsFieldKind::Boolean { default: true }
+        );
+        assert!(self::schema("rune").is_none());
+    }
 }
 
 fn boolean(key: &str, title: &str, default: bool) -> SettingsField {

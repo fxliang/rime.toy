@@ -5,8 +5,8 @@ use super::{
 };
 use crate::protocol::model::{AuxiliaryKind, InputContext, InputStatus, Rect, Text};
 use crate::ui::render::{
-    Color as SceneColor, FontFaceSpec, FontSpec, HitRegion, RenderScene, SceneNode, TextCaret,
-    TextFlowSpec, TextLineSpacing, TextWrapMode,
+    Color as SceneColor, FontFaceSpec, FontSpec, HitRegion, RenderScene, SceneNode, TextAlign,
+    TextCaret, TextFlowSpec, TextLineSpacing, TextWrapMode,
 };
 
 const ICON_SIZE: f32 = 32.0;
@@ -116,6 +116,7 @@ impl TextRun {
                     stretch: face.stretch,
                 })
                 .collect(),
+            align: TextAlign::Leading,
         };
         let node = SceneNode::Text {
             rect: Rect {
@@ -266,6 +267,7 @@ impl LayoutCanvas {
                 fullscreen: self.fullscreen,
                 antialias_mode: self.antialias_mode,
                 corner_style: self.corner_style,
+                explicit_origin: None,
             },
             candidate_hits: self.candidate_hits,
             page_hits: self.page_hits,

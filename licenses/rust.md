@@ -39,6 +39,7 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | prost | 0.14.6 | Apache-2.0 |
 | prost-derive | 0.14.6 | Apache-2.0 |
+| prost-types | 0.14.6 | Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |

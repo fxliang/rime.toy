@@ -118,14 +118,15 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、shell renderer 所有权、scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
+| `src/candidate/backend.rs` | legacy / win10 / abc 装配和分派、后端切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
 | `src/ui/render.rs` | 平台无关 `RenderScene`、`UiRenderer` 和 renderer 能力描述 | HWND、D2D、DirectWrite、窗口消息 |
 | `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局直接产出 RenderScene；`services.rs` 只代理测量、锚点和窗口辅助 | Rime API、文本注入、renderer 呈现 |
 | `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
-| `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、`HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
+| `src/ui/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
+| `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
 | `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
 | `src/ui/config.rs`、`src/ui/backends/legacy/settings.rs` | 独立 UI TOML、后端选择、legacy 配置解析与范围校验 | host 配置、Rime API、IPC 样式传输 |
@@ -146,8 +147,12 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - `UiController` 拥有接收到的 model 镜像和具体 view。
 - backend 拥有样式、布局、场景、呈现意图和命中区域；UI shell
   (`src/candidate/backend.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
-  `RenderScene::validate` 与 `UiRenderer::present`。legacy / win10 都通过同一
-  `UiRenderer` 契约进入呈现；backend 不拥有 renderer、HWND 或图形资源。
+  `RenderScene::validate` 与逐 `SurfaceId` 的 `UiRenderer::present` / `hide`。
+  legacy / win10 使用 `Main` 单 surface，abc 使用 `Preedit` / `Candidates` /
+  `ModeIndicator` 多 surface；backend 不拥有 renderer、HWND 或图形资源。
+  `HwndDirect2DRenderer` 为每个 surface 持有独立 HWND、D2D render target 和窗口矩形；
+  backend 计算多窗口原点时通过 `RenderPresentation.explicit_origin` 传入物理像素，
+  renderer 仍负责 DPI、呈现与显隐。
   legacy layout 直接产出 `RenderScene` 与命中信息，不保留旧绘制缓存；scene capability
   由 shell renderer 声明并用于边界校验。legacy 的精确 DirectWrite 测量作为布局 service
   扩展保留，以免通用 `TextMeasure` 丢失方向、行距、ink/caret 等语义。
@@ -300,8 +305,8 @@ sequenceDiagram
 ## 8. 当前限制与验证
 
 - 当前 Windows 装配固定选择 `LocalRimePort` 和 named pipe；候选进程自行读取
-  `rime.toy.ui.toml`，可选 `legacy`（DirectComposition）或 `win10`
-  （D2D HWND render target）。`Backend` 枚举在候选进程分派 `UiBackend`，
+  `rime.toy.ui.toml`，可选 `legacy`（DirectComposition）、`win10` 或 `abc`
+  （D2D HWND render target，多窗口）。`Backend` 枚举在候选进程分派 `UiBackend`，
   配置重载时先解析活动后端并准备资源，成功后替换。配置段按后端隔离，
   不加入 `UiModel`。IPC v1 已接入，迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
 - 绘制已离开主程序；同步 `RimePort` 仍可能阻塞键盘 hook。候选窗口鼠标消息与绘制共用 UI 线程。
@@ -310,8 +315,10 @@ sequenceDiagram
 - 请求执行后响应丢失的结果不确定性，仍需请求编号与去重协议处理。
 - 同 crate 内已有接口隔离，但还没有分拆为独立发布的协议/基座/后端 crates。
 - 已有 model revision 防过期 action；目标窗口/输入会话 token 尚未实现，无法证明窗口切换后延迟 commit 一定投向原窗口。不能把 revision 测试当作焦点隔离验收。
-- 禁用默认 feature 可不链接 librime，仍只面向 Windows；两个 UI 后端均随 UI 编译，
+- 禁用默认 feature 可不链接 librime，仍只面向 Windows；三个 UI 后端均随 UI 编译，
   DirectComposition 尚未成为独立可选编译依赖。win10 只支持精简字体/宽度/明暗配置，
-  不继承 legacy 样式，编码无选区/光标，超长单项和超高面板裁切；桌面视觉待验收。
+  不继承 legacy 样式，编码无选区/光标，超长单项和超高面板裁切；abc 字体族/字号与
+  抗锯齿可配，窗口按测量文字自动宽高并保留最小尺寸，中英文模式提示复用 AsciiMode
+  AUX 超时，其他 AUX 不绘制窗口；两者桌面视觉均待验收。
 
 测试覆盖宿主/view 双向交互、最新快照合并、绘制失败后重试、UI 断开仍返回输入结果、引擎断开不改 model、旧版本意图丢弃、真实 pipe 大帧分块与跨进程往返；单实例跨进程竞争/释放、owner 进程被杀后的 mutex 释放、重启冷却/上限/手动重启/稳定恢复策略、UI 启动与替换、Shutdown 超时强杀及 Job Object 清理。`tests/notifications.rs` 在独立进程和临时目录中用真实 librime 验证选项切换、部署及 AUX 快照。另有宿主配置拒绝/规则恢复、监听替换、焦点代数提交拒绝、caret 缓存失效和气泡数据测试。测试不安装桌面 hooks；真实 WinEvent 交付、托盘/候选交互及跨窗口输入仍需按 `desktop-acceptance.md` 验收，不能将策略测试当作完整 target/session 隔离通过。

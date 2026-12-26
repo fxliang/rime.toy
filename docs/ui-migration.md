@@ -2,6 +2,45 @@
 
 更新日期：2026-12-26。本文是新 session 的接续入口，完成每批迁移后同步维护。
 
+2026-12-26 仿智能 ABC 后端：新增独立 `abc` backend（`src/ui/backends/abc/`），
+按相邻 weasel-rs `themes/abc` 的经典样式重新实现三个独立 HWND：预编辑输入框、
+候选窗（底部“数字”标签、两组翻页箭头）和正方形中英文模式提示窗。窗口按实际文字
+测量自动计算宽高：候选窗宽取最长候选、高按当前候选数，输入框随编码文本和字号
+伸缩，行高/输入高度/模式提示随字号缩放；保留最小尺寸（候选宽≥104 DIP、输入框
+宽≥40/高≥26 DIP、行高≥16 DIP、模式提示≥40 DIP），宽度仍受工作区约束，超长单项
+裁切。配置 `[backends.abc]` 支持 `font_face`（默认 SimSun）、`font_point`
+（6..=72 pt，默认 12）和 `antialiasing`（默认 true）；底部标签使用 0.75 倍字号；
+经典三层凸起边框、硬边按钮，候选按压灰色状态并在释放同一控件时提交/翻页，支持
+滚轮逐项导航。配置已接入托盘 UI backend 菜单、UI control plane 列表/设置
+schema/patch 校验和热重载，字体、字号或抗锯齿变化同步重配渲染器与 backend，
+未知字段或非法值拒绝且保留旧 backend。
+本批修正单字候选底部拥挤：最小宽度同时容纳两组箭头、实测“数字”标签和两侧
+间距，随字号增大；候选与 comment 分别测量，comment 在距窗口右边 4 DIP 处
+右对齐、使用灰色，与候选文字保留至少 8 DIP 间距。新增 `show_comment`（默认 true），
+支持 TOML 和设置 schema/control patch 热重载；关闭时不绘制、不计入窗口宽度。
+x64 ABC 定向测试 **9 项通过**，覆盖 6/12/24/72 pt 下的底部无重叠，以及隐藏原生
+窗口的中英文 comment 绘制、宽度测量与点击。本次右对齐与显示开关定向测试
+**11 项通过**（ABC、配置 roundtrip/非法值、设置 schema），含注释右边距、
+候选间距和热重载关闭后窗口缩回最小宽度。x64 host/UI Release 构建和格式、
+diff 空白检查通过；产物在 `target/x86_64-pc-windows-msvc/release/`，未覆盖根目录
+EXE 或用户配置。下一步桌面验收单字、长注释与 DPI 外观。
+为支持多窗口，`UiRenderer` 增加 `SurfaceId`（Main/Preedit/Candidates/ModeIndicator）、
+多 surface present/repaint/hide 和 `RenderScene` 文本对齐/静态 caret 支持；
+`RenderPresentation` 增加可选 `explicit_origin`，由 backend 计算工作区物理像素原点，
+`HwndDirect2DRenderer` 按 surface 持有独立 HWND、D2D target、DPI 与窗口矩形并统一
+处理设备丢失重试。legacy/win10 仍只使用 Main surface，原有窗口路径和测试保持通过。
+模式提示复用宿主 `AuxiliaryKind::AsciiMode` AUX 及其超时显示“中/英”，不新增 IPC
+字段；非 `AsciiMode` 的 AUX 在 abc 中不绘制窗口（部署气泡仍由托盘提供）。
+x64 `scripts/test.ps1 -Target x86_64-pc-windows-msvc` 通过：**162 项通过、6 项忽略**，
+3 项真实 librime 集成测试通过，包含 abc 配置/切换/未知字段拒绝、多窗口隐藏原生
+呈现、候选/翻页按压释放、模式提示和静态 caret/对齐。
+`scripts/test-ui-protocol.ps1 -Targets x86_64-pc-windows-msvc` 通过（x64 release UI
+构建、传输测试 18 项通过/2 项忽略、legacy/win10/abc 三个独立隐藏 UI 快照/重载/退出
+smoke 通过）；`scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc` host/UI 构建
+通过，产物位于 `target/x86_64-pc-windows-msvc/release/`。`scripts/check-licenses.ps1` 通过；已刷新许可清单，补齐既有
+Cargo.lock 中 `prost-types` 的声明并更新本次 notices 哈希。未做桌面像素、真实输入法
+交互、多屏 DPI 或跨窗口桌面验收，也未改变根目录运行 EXE 和用户配置。
+
 2026-12-25 backend/renderer 解耦收口：UI shell 现在为活动 backend 单独持有
 `UiRenderer`，并在 backend 只返回 `RenderScene` + `RenderPresentation` 后统一执行
 能力校验、窗口呈现和隐藏。legacy 通过 `WindowsLegacyServices` 仅获得精确
@@ -152,7 +191,8 @@ CI 接续：已配置 Windows x86/x64/ARM64 矩阵，x86/x64 运行测试，ARM6
 | 特性 | 实现状态 | 验证边界 |
 | --- | --- | --- |
 | 后端目录和标识改为 legacy | `src/ui/backends/legacy/`，`LegacyBackend` | 编译/测试；不保留旧 Rust module API 别名 |
-| 独立 UI TOML | `backend` + `backends.<name>`；实现 legacy / win10 | 默认值、示例解析、未知字段、非法范围测试；win10 桌面待验收 |
+| 独立 UI TOML | `backend` + `backends.<name>`；实现 legacy / win10 / abc | 默认值、示例解析、未知字段、非法范围测试；win10 / abc 桌面待验收 |
+| 仿智能 ABC 风格后端 | 独立预编辑框、自动宽高候选窗和模式提示窗三个 surface；可配字体/字号/抗锯齿、最小尺寸保留、经典边框/箭头、按压释放、滚轮、托盘/控制面接入 | 几何/命中/手势、动态尺寸/字号缩放、配置/切换/重载拒绝、隐藏原生 D2D 多窗口呈现与意图测试；桌面像素与多屏 DPI 待验收 |
 | 字体角色与 label | 引擎 adapter 提供原始 label（select_labels → select_keys → 数字），UI 应用 `label_format`、独立字体和字重/字形/宽度修饰，序号和注释支持零字号隐藏 | UTF-16 序号、六种布局、adapter 回退和 DirectWrite format 测试 |
 | 文字抗锯齿 | `antialias_mode` 支持 `default`、`cleartype`、`grayscale`、`aliased` | Windows 离屏位图绘制和像素回读；透明边缘和彩色字体待桌面验收 |
 | 字体回退 | 逗号分隔、`family:first:last` 十六进制 Unicode 范围，末尾追加系统回退 | 原生 DWrite font fallback 和字体度量测试，不等于每种字体字形已桌面比对 |
