@@ -1,4 +1,5 @@
 pub(crate) mod capture;
+pub mod input;
 pub(crate) mod placement;
 pub mod text;
 

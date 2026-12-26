@@ -49,12 +49,30 @@ pub trait UiBackend {
 /// Screen coordinates supplied by the platform; interpretation belongs to the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PointerEvent {
-    LeftPress { x: i32, y: i32 },
-    LeftRelease { x: i32, y: i32 },
+    LeftPress {
+        x: i32,
+        y: i32,
+    },
+    LeftRelease {
+        x: i32,
+        y: i32,
+    },
     Cancel,
-    Move { x: i32, y: i32 },
-    LeftClick { x: i32, y: i32 },
-    Wheel { x: i32, y: i32, delta: i16 },
+    /// The pointer left the candidate surface; clears hover, keeps no press.
+    Leave,
+    Move {
+        x: i32,
+        y: i32,
+    },
+    LeftClick {
+        x: i32,
+        y: i32,
+    },
+    Wheel {
+        x: i32,
+        y: i32,
+        delta: i16,
+    },
 }
 
 #[cfg(test)]

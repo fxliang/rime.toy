@@ -548,13 +548,20 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             self.repaint_requested = true;
             return None;
         }
+        if matches!(event, PointerEvent::Leave) {
+            self.last_pointer = None;
+            if self.hovered.take().is_some() {
+                self.repaint_requested = true;
+            }
+            return None;
+        }
         let (x, y) = match event {
             PointerEvent::Move { x, y }
             | PointerEvent::LeftPress { x, y }
             | PointerEvent::LeftRelease { x, y }
             | PointerEvent::LeftClick { x, y }
             | PointerEvent::Wheel { x, y, .. } => (x, y),
-            PointerEvent::Cancel => unreachable!(),
+            PointerEvent::Cancel | PointerEvent::Leave => unreachable!(),
         };
         if matches!(event, PointerEvent::Move { .. }) {
             if self.last_pointer.replace((x, y)) == Some((x, y))
@@ -638,7 +645,8 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             PointerEvent::LeftClick { .. } => Some(UiAction::SelectCandidate(hit)),
             PointerEvent::LeftPress { .. }
             | PointerEvent::LeftRelease { .. }
-            | PointerEvent::Cancel => None,
+            | PointerEvent::Cancel
+            | PointerEvent::Leave => None,
             PointerEvent::Wheel { delta, .. } => {
                 if delta == 0 {
                     None

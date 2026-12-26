@@ -1,6 +1,6 @@
 # WeaselUI → Legacy UI 迁移进度
 
-更新日期：2026-12-25。本文是新 session 的接续入口，完成每批迁移后同步维护。
+更新日期：2026-12-26。本文是新 session 的接续入口，完成每批迁移后同步维护。
 
 2026-12-25 backend/renderer 解耦收口：UI shell 现在为活动 backend 单独持有
 `UiRenderer`，并在 backend 只返回 `RenderScene` + `RenderPresentation` 后统一执行
@@ -392,6 +392,24 @@ max_width = 800
 - 新增键盘层左右 Win+E 的按下、重复、释放以及 Win 松开后不残留 Super 测试；真实 DLL 导航 fixture 加入 e 编码，验证 Super+e 按下/释放均未 consumed、无 commit、无 composition，普通 e 正常产生“鹅”候选，再继续既有候选/切窗清理回归。自动化不调用系统 Win+E 或启动资源管理器，桌面快捷键效果待复验。
 - 全量串行库测试 **163 通过、0 失败、4 忽略**，三项真实 DLL 集成测试通过，格式检查通过。首轮全量运行中的既有 notifications 测试遇到按 PID 命名的残留临时目录（AlreadyExists），未删除该目录；完整复跑通过，未修改该测试或掩盖错误。
 - Release 主程序/无默认特性 UI 构建通过；UI 无 `rime.dll` 导入，两个 EXE 无动态 CRT 导入。
+
+### 2026-12-26：第三十批，候选窗口自行处理鼠标，去掉全局 mouse hook（跳过 TSF）
+
+- 用户反馈：鼠标移入/移出候选窗口时，可能在别处闪绘一帧。排查发现 UI 进程安装了全局 `WH_MOUSE_LL`，屏幕任意位置的移动都会唤醒 UI 并 `flush_ui`；两个 renderer 的窗口过程也写同一个单槽，但坐标换算不一致（DComp 用 `GetWindowRect`，HWND 用 `ClientToScreen`）。hook 之所以作为“后备”，根因是窗口用 `STATIC` 类创建，其默认 `WM_NCHITTEST` 返回 `HTTRANSPARENT`，鼠标消息交给了下层窗口。
+- 闪烁根因：DComp 路径的 `update()` 先 `set_visible(true)`（`ShowWindow SW_SHOWNA`），之后才在 `present_surface` 中 `SetWindowPos` 并绘制，隐藏后再显示时会在旧位置露出旧内容；legacy hover 的 `repaint()` 走完整 `update()`，但 renderer 的 `repaint` 不移动/不调整窗口尺寸。
+- 新增 `ui::renderers::input`，参考 weasel-rs 与 WeaselPanel，由两个 renderer 的窗口过程共用：`WM_NCHITTEST` 返回 `HTCLIENT`，`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`，移动时 `TrackMouseEvent(TME_LEAVE)`，按下 `SetCapture`、抬起释放，`WM_MOUSELEAVE` 转为新增的通用 `PointerEvent::Leave`（清 hover、保留按压），`WM_CAPTURECHANGED/WM_CANCELMODE` 转为 `Cancel`，滚轮使用屏幕坐标。事件进入线程局部队列（连续移动合并，按下/抬起保序），由空变非空时投递一次线程消息，消息循环取尽后交给 `UiSession`。renderer 不再反向调用 `candidate`，backend 仍只接收与平台无关的 `PointerEvent`，IPC 不变。
+- 删除 `WH_MOUSE_LL`、`POINTER`/`BUTTON_DOWN` 单槽和 `queue_pointer`；截图点击、按压一秒装饰计时器移到消息循环中的 `handle_pointer_event`。候选窗口只收到落在自身上的消息，不再拦截其他窗口的左键。
+- DComp：`set_visible(true)` 不再立即显示，窗口在 `SetWindowPos` 与 `Present` 完成后才 `SW_SHOWNA`；`repaint` 改走 `present_surface`，矩形不变时跳过 `SetWindowPos`。HWND renderer 原本已在定位和绘制后才显示，未改动。
+- legacy 与 win10 backend 处理 `Leave`；新增 win10 交互单测：Leave 清 hover 并请求一次重绘，重复 Leave 不重绘，按压期间 Leave 保留按压。
+- 限制：未用真实桌面验证 Leave/捕获、按住拖出再释放、no-activate 窗口在各应用前的移动消息交付、跨 DPI 坐标，以及原先注释中“composition 窗口收不到 WM_MOUSEMOVE”的场景是否已由 `HTCLIENT` 解决；本批不宣称闪烁已在桌面消失。`ascii_tip_follow_cursor` 的 hover 重绘仍会重新取鼠标位置。
+- 实际验证：`cargo.exe check --all-targets` 无错误/警告；全量测试 **154 通过、0 失败、6 忽略**，各集成测试通过；无默认特性库测试 **130 通过、0 失败、5 忽略**；`cargo.exe fmt --all -- --check` 通过。clippy 新增的提示仅为已有代码。桌面交互未验收。
+- 用户桌面反馈（2026-12-26）：最初复测仍会闪，表现为隔一段时间再移入才闪、快速划过不闪；确认当时运行的是根目录旧 EXE（仍含全局 mouse hook）。用 `scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc` 重新构建并把 `rime.toy*.exe` 复制到根目录重启后，闪烁仍在“空闲一段时间后首次移入”时出现。
+- 第二个根因（host caret）：临时 `UI WINDOW POS` / 窗口消息日志显示，每次移入或移出都会让 host 重新发布 model，窗口先被移到鼠标的屏幕 x 坐标，约 15ms 后再移回原位。`CaretTracker::refresh()`（`src/host/caret.rs`）在应用没有 Win32 原生 caret 时，异步查询 UIA/MSAA 并先返回缓存位置，但缓存超过 `MAX_QUERY_AGE`（500ms）就直接返回 `mouse_rect()`，异步结果到达后再把窗口移回，所以只有空闲后的首次移入会闪。
+- 修复：同一焦点目标（foreground/focus/epoch）的已知 caret 位置不再按时间过期，由异步查询自行更正；只有该目标从来没有过位置时才退回鼠标。`take_result()` 查询失败且已有该目标位置时返回 `None`（不移动），不再跳到鼠标。500ms 时限仍只用于丢弃过期的异步结果，目标变化时 `invalidate()` 仍清空缓存。已删除 `controller.rs` 的 `UI FLUSH` 计时日志与 `input.rs` 的窗口消息日志；两个 renderer 原有的 `UI WINDOW POS` 事件保留。
+- 验证：`cargo.exe check --all-targets`、`fmt --check` 及 caret 相关 6 项单测通过；未为该场景新增单测（依赖真实前台窗口与 caret）。**用户桌面确认（2026-12-26）：重新构建并替换根目录 EXE 后，空闲后移入候选窗口不再闪烁。**
+- hover 引起的重新发布：UI 在同 revision 的 hover 重绘后也会回传 presentation feedback，唤醒 host 的 `WM_REFRESH_UI` 刷新；host 只有在 model 变化时（`changed()` → `pending_model`）才发布，`update_input_position` 位置不变时不改 model。此前的重新发布完全来自 caret 退回鼠标位置；修复后 hover 只剩一次 host 唤醒和一次异步 caret 查询，结果相同不再发布，未另改代码。
+- 限制：同一目标长时间不动后光标若已移动且异步查询失败，会沿用旧位置而不是鼠标位置。
+- 下一步：按桌面验收清单复验悬停半高亮、按住拖出、滚轮、点击截图和跨 DPI；若 composition 窗口仍收不到移动消息，再考虑窗口类注册而不是恢复全局 hook。
 
 ### 2026-12-24：第二十九批，修复切换输入窗口残留 composition / UI（跳过 TSF）
 

@@ -227,9 +227,11 @@ impl CaretTracker {
             });
             wake.notify_one();
         }
-        if let Some((cached_target, rect, time)) = self.cached
+        // A known caret for the same target stays valid until the async query
+        // replaces it. Falling back to the mouse here would move the candidate
+        // window under the pointer (e.g. on hover) and back once the query lands.
+        if let Some((cached_target, rect, _)) = self.cached
             && cached_target == current
-            && time.elapsed() <= MAX_QUERY_AGE
         {
             return Some(rect);
         }
@@ -243,8 +245,20 @@ impl CaretTracker {
         if !request.is_current(self.request_id, target().0) {
             return None;
         }
-        self.cached = rect.map(|rect| (request.target, rect, Instant::now()));
-        rect.or_else(mouse_rect)
+        match rect {
+            Some(rect) => {
+                self.cached = Some((request.target, rect, Instant::now()));
+                Some(rect)
+            }
+            // Keep the known caret instead of jumping to the pointer.
+            None if self
+                .cached
+                .is_some_and(|(target, _, _)| target == request.target) =>
+            {
+                None
+            }
+            None => mouse_rect(),
+        }
     }
 }
 

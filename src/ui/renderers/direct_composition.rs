@@ -69,8 +69,8 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetCursorPos, GetWindowRect, HWND_TOPMOST, SW_HIDE, SW_SHOWNA,
-    SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SetWindowPos, ShowWindow, WM_MOUSEMOVE,
+    CreateWindowExW, DestroyWindow, GetCursorPos, HWND_TOPMOST, IsWindowVisible, SW_HIDE,
+    SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SetWindowPos, ShowWindow,
     WM_NCDESTROY, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_POPUP,
 };
@@ -414,6 +414,12 @@ impl DirectCompositionRenderer {
                 return Err(error);
             }
             return Err(error);
+        }
+        // A re-shown panel must never flash its previous position or content.
+        unsafe {
+            if !IsWindowVisible(self.hwnd).as_bool() {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNA);
+            }
         }
         if first_surface {
             startup::event("UI FIRST FRAME PRESENTED");
@@ -1226,18 +1232,9 @@ impl UiRenderer for DirectCompositionRenderer {
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
-        self.draw_scene(
-            scene,
-            presentation.antialias_mode,
-            presentation.corner_style,
-        )?;
-        unsafe {
-            self.swap_chain
-                .as_ref()
-                .ok_or_else(Error::from_thread)?
-                .Present(1, DXGI_PRESENT(0))
-                .ok()
-        }
+        // A local repaint may change the frame size (hover/press decoration),
+        // so it shares the resize/placement path; unchanged rects skip SetWindowPos.
+        self.present_surface(presentation, SurfaceContent::Scene(scene))
     }
 }
 
@@ -1370,11 +1367,13 @@ impl DirectCompositionRenderer {
         }
     }
     pub(crate) fn set_visible(&mut self, visible: bool) -> windows::core::Result<()> {
+        // Showing is deferred to `present_surface`: the window appears only
+        // after it was moved and its new frame presented.
         if !visible {
             self.window_rect = None;
-        }
-        unsafe {
-            let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
         }
         Ok(())
     }
@@ -1397,18 +1396,10 @@ unsafe extern "system" fn window_proc(
     _thread: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     unsafe {
-        if msg == WM_MOUSEMOVE {
-            let mut point = POINT {
-                x: (lp.0 as u32 as u16 as i16) as i32,
-                y: ((lp.0 as u32 >> 16) as u16 as i16) as i32,
-            };
-            let mut window = RECT::default();
-            if GetWindowRect(hwnd, &mut window).is_ok() {
-                point.x += window.left;
-                point.y += window.top;
-            }
-            crate::candidate::queue_pointer(point.x, point.y);
-        } else if msg == WM_NCDESTROY {
+        if let Some(result) = super::input::handle_message(hwnd, msg, wp, lp) {
+            return result;
+        }
+        if msg == WM_NCDESTROY {
             let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(window_proc), wake);
         }
         DefSubclassProc(hwnd, msg, wp, lp)

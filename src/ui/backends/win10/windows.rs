@@ -430,7 +430,7 @@ impl UiBackend for Win10Backend {
                     self.hit(x, y)
                 }
             }
-            PointerEvent::Cancel => None,
+            PointerEvent::Cancel | PointerEvent::Leave => None,
         };
         if matches!(event, PointerEvent::Wheel { .. }) && hit.is_none() {
             return None;

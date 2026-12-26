@@ -30,7 +30,7 @@ flowchart TD
         View["UiBackend<br/>绑定 UiModel / 生成场景"]
         Scene["RenderScene<br/>平台无关绘制描述"]
         Renderer["UiRenderer<br/>宿主提供"]
-        Mouse["UI 鼠标 hook"]
+        Mouse["候选窗口鼠标消息"]
     end
 
     Windows -->|"按键 / 基础位置"| Host
@@ -117,7 +117,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/local.rs` | 进程内 UI transport，供嵌入和测试 | Rime、布局和绘制 |
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
-| `src/candidate/mod.rs` | UI 子进程消息循环、鼠标 hook、连接宿主 | 引擎、commit 注入 |
+| `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
 | `src/candidate/backend.rs` | legacy / win10 装配和分派、后端切换与重载、shell renderer 所有权、scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
@@ -231,10 +231,10 @@ Host 与 UI 在创建窗口前启用 per-monitor V2 DPI awareness。view 不查�
 
 ## 6. 候选点击和翻页
 
-1. UI 子进程的 Windows mouse hook 把系统事件转成 `PointerEvent`。
-2. UI 事件适配器将它交给 `UiSession`。移动事件由 hook 合并为最新屏幕坐标，投递线程消息后放行，在 UI 消息循环中处理；legacy 的 `hover_type = "hilite"` 命中非当前高亮候选后发送 `HighlightCandidate`，不提交文字。
+1. 候选窗口自行处理鼠标消息（不安装全局 mouse hook）。`ui::renderers::input` 由两个 renderer 的窗口过程共用：`WM_NCHITTEST` 返回 `HTCLIENT`（`STATIC` 类默认 `HTTRANSPARENT` 会把输入交给下层窗口），`WM_MOUSEACTIVATE` 返回 `MA_NOACTIVATE`，移动时 `TrackMouseEvent(TME_LEAVE)`，按下 `SetCapture`，`WM_MOUSELEAVE` 转为 `PointerEvent::Leave`，`WM_CAPTURECHANGED/WM_CANCELMODE` 转为 `Cancel`。坐标统一用 `ClientToScreen` 换成屏幕坐标。
+2. 事件进入线程局部队列（连续移动合并为最新坐标，按下/抬起顺序保留），队列由空变非空时投递一次线程消息；UI 消息循环取尽队列交给 `UiSession`。renderer 不反向依赖 `candidate`。legacy 的 `hover_type = "hilite"` 命中非当前高亮候选后发送 `HighlightCandidate`，不提交文字。
    `semi_hilite` 只更新 backend 本地 hover，通过 `take_repaint_request` 让 controller 标记 dirty；事件循环随后 `flush_ui`，沿用原 model/revision 绘制。渲染失败时 dirty 保留供重试，本地装饰不进入 IPC 或引擎。
-   `click_to_capture` 开启时，有候选的面板点击附带本地截图任务；hook 保存矩形、revision、呈现帧序号、origin 和原动作，消息循环确认仍有效后执行屏幕截图写剪贴板，再发送原选择/翻页意图。截图与剪贴板不进入 IPC，默认关闭。
+   `click_to_capture` 开启时，有候选的面板点击附带本地截图任务；指针分派保存矩形、revision、呈现帧序号、origin 和原动作，消息循环确认仍有效后执行屏幕截图写剪贴板，再发送原选择/翻页意图。截图与剪贴板不进入 IPC，默认关闭。
 3. 具体 view 自己判断命中并返回 `UiAction`。
    LeftPress 高亮并保存页面候选，LeftRelease 只在同候选命中时提交；页/候选/应用/方案/锚点/样式变化或 Cancel 使按压失效。高亮响应携带的 `highlighted`、`commit_preview` 等临时字段变化不取消按压；win10 与 legacy 采用相同的取消范围。按压短条缩小至 0.8，一秒定时器只恢复装饰，不取消仍按住的按钮。LeftClick 保留供脚本直接选择。基座在处理本地装饰前保存本帧是否允许交互，拒绝未成功呈现或已有 dirty 状态的动作；不会因为本次按压标脏而误拒绝高亮。截图任务先按捕获 revision 发意图，再读新 model 重绘。
 4. 基座发送 `UiIntent { revision, action }`。
@@ -242,7 +242,7 @@ Host 与 UI 在创建窗口前启用 per-monitor V2 DPI awareness。view 不查�
 6. 宿主验证 revision，经 Rime 协议执行候选选择、移动高亮或翻页。legacy 在 UI 端解释 `paging_on_scroll`：默认发送 `MoveCandidate`，页内调用 librime 高亮 API，越界使用上下键；启用时发送 `ScrollCandidates`，调用 librime `change_page`。配置不跨 IPC 传递。
 7. 宿主返回 commit 给平台；新的 model 稍后再发给 UI。
 
-脚本或其他 view 可以直接调用 `UiSession::dispatch_action()`，无需模拟鼠标。该方法只向后台发送队列写入意图，不调用引擎、不在鼠标 hook 内等待 pipe。成功处理的左键按下及其匹配的抬起会被拦截；旧 revision 的操作仍可能被宿主拒绝。
+脚本或其他 view 可以直接调用 `UiSession::dispatch_action()`，无需模拟鼠标。该方法只向后台发送队列写入意图，不调用引擎、不在窗口过程内等待 pipe。候选窗口只接收落在自身上的鼠标消息，不再拦截其他窗口的输入；旧 revision 的操作仍可能被宿主拒绝。
 
 ## 7. IPC 和进程生命周期
 
@@ -304,7 +304,7 @@ sequenceDiagram
   （D2D HWND render target）。`Backend` 枚举在候选进程分派 `UiBackend`，
   配置重载时先解析活动后端并准备资源，成功后替换。配置段按后端隔离，
   不加入 `UiModel`。IPC v1 已接入，迁移明细与待办见 [UI 迁移进度](ui-migration.md)。
-- 绘制已离开主程序；同步 `RimePort` 仍可能阻塞键盘 hook。UI 鼠标 hook 与自己的绘制仍共用 UI 线程。
+- 绘制已离开主程序；同步 `RimePort` 仍可能阻塞键盘 hook。候选窗口鼠标消息与绘制共用 UI 线程。
 - worker 已使用 overlapped I/O 和有界握手/半帧/写超时；不在超时内强制重启仍活跃但不绘制的 UI，可从托盘手动重启。
 - IPC 已有版本/能力协商和连接 epoch，仍没有动作确认或自动重发；断线时未执行的意图可能丢失。过期操作直接丢弃，UI 暂时卡住时点击可能无效果。
 - 请求执行后响应丢失的结果不确定性，仍需请求编号与去重协议处理。

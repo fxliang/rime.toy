@@ -25,21 +25,7 @@ struct CaptureClick {
 type Session = UiSession<PipeViewPort, backend::Backend>;
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
-    static BUTTON_DOWN: RefCell<bool> = const { RefCell::new(false) };
-    static POINTER: RefCell<Option<(i32, i32)>> = const { RefCell::new(None) };
     static CAPTURE_CLICK: RefCell<Option<CaptureClick>> = const { RefCell::new(None) };
-}
-
-/// Queue a native candidate-window mouse move for the UI thread. Hover input
-/// should not depend on the global low-level hook or block that hook on IPC.
-pub(crate) fn queue_pointer(x: i32, y: i32) {
-    let post = POINTER.with(|point| point.replace(Some((x, y))).is_none());
-    if post
-        && unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_POINTER, WPARAM(0), LPARAM(0)) }
-            .is_err()
-    {
-        POINTER.with(|point| point.borrow_mut().take());
-    }
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -109,17 +95,8 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     startup::event(format_args!("UI BACKEND {}", view.name()));
     startup::event("UI GRAPHICS READY");
     SESSION.with(|session| *session.borrow_mut() = Some(UiSession::new(link, view)));
-    let module = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None)? };
-    let hook = measure("ui.mouse_hook", || unsafe {
-        SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), Some(HINSTANCE(module.0)), 0)
-    })?;
-    struct Hook(HHOOK);
-    impl Drop for Hook {
-        fn drop(&mut self) {
-            let _ = unsafe { UnhookWindowsHookEx(self.0) };
-        }
-    }
-    let _hook = Hook(hook);
+    // Candidate windows handle their own mouse messages; no global hook.
+    crate::ui::renderers::input::set_wake(unsafe { GetCurrentThreadId() }, WM_POINTER);
     startup::event("UI MESSAGE LOOP READY (waiting for model)");
     loop {
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
@@ -244,15 +221,12 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
         } else if message.hwnd.is_invalid() && message.message == WM_POINTER {
-            let point = POINTER.with(|point| point.borrow_mut().take());
             SESSION.with(|session| {
                 if let Ok(mut session) = session.try_borrow_mut()
                     && let Some(session) = session.as_mut()
                 {
-                    if let Some((x, y)) = point
-                        && let Err(error) = session.handle_pointer(PointerEvent::Move { x, y })
-                    {
-                        startup::event(format_args!("UI pointer failed: {error}"));
+                    while let Some(event) = crate::ui::renderers::input::take() {
+                        handle_pointer_event(session, event);
                     }
                     if let Err(error) = session.flush_ui() {
                         startup::event(format_args!("UI pointer repaint failed: {error:?}"));
@@ -283,118 +257,53 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code != HC_ACTION as i32 || lparam.0 == 0 {
-        return unsafe { CallNextHookEx(None, code, wparam, lparam) };
-    }
-    let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-    if mouse.flags & LLMHF_INJECTED != 0 {
-        return unsafe { CallNextHookEx(None, code, wparam, lparam) };
-    }
-    let consumed = std::panic::catch_unwind(|| {
-        let message = wparam.0 as u32;
-        if message == WM_MOUSEMOVE {
-            // Keep the low-level path as a fallback. Some native candidate
-            // windows (notably the composition window) do not consistently
-            // receive WM_MOUSEMOVE while remaining no-activate/topmost.
-            let post =
-                POINTER.with(|point| point.replace(Some((mouse.pt.x, mouse.pt.y))).is_none());
-            if post
-                && unsafe {
-                    PostThreadMessageW(GetCurrentThreadId(), WM_POINTER, WPARAM(0), LPARAM(0))
-                }
-                .is_err()
-            {
-                POINTER.with(|point| point.borrow_mut().take());
-            }
-            return false;
+/// Applies one native pointer event from the candidate window. Capture-on-click
+/// is deferred to its own message so clipboard work never runs in dispatch.
+fn handle_pointer_event(session: &mut Session, event: PointerEvent) {
+    if let PointerEvent::LeftPress { x, y } = event
+        && !session.ui().needs_refresh()
+        && let Some(rect) = session.ui().backend().capture_target(x, y)
+    {
+        // One pending capture is enough; never overwrite the click
+        // associated with an already queued message.
+        if CAPTURE_CLICK.with(|click| click.borrow().is_some()) {
+            return;
         }
-        let releasing = message == WM_LBUTTONUP;
-        let owned_release = releasing && BUTTON_DOWN.with(|down| down.replace(false));
-        if releasing && !owned_release {
-            return false;
-        }
-        let event = match message {
-            WM_LBUTTONDOWN => PointerEvent::LeftPress {
-                x: mouse.pt.x,
-                y: mouse.pt.y,
-            },
-            WM_LBUTTONUP => PointerEvent::LeftRelease {
-                x: mouse.pt.x,
-                y: mouse.pt.y,
-            },
-            WM_MOUSEWHEEL => PointerEvent::Wheel {
-                x: mouse.pt.x,
-                y: mouse.pt.y,
-                delta: (mouse.mouseData >> 16) as i16,
-            },
-            _ => return false,
+        let click = CaptureClick {
+            revision: session.ui().model().revision,
+            presentation_id: session.ui().backend().presentation_id(),
+            rect,
+            origin: session.ui().backend().window_origin(),
+            action: session.ui_mut().backend_mut().handle_pointer(event),
         };
-        let accepted = SESSION.with(|session| {
-            let Ok(mut session) = session.try_borrow_mut() else {
-                return false;
-            };
-            let Some(session) = session.as_mut() else {
-                return false;
-            };
-            if let PointerEvent::LeftPress { x, y } = event
-                && !session.ui().needs_refresh()
-                && let Some(rect) = session.ui().backend().capture_target(x, y)
-            {
-                // One pending capture is enough; never overwrite the click
-                // associated with an already queued message.
-                if CAPTURE_CLICK.with(|click| click.borrow().is_some()) {
-                    return true;
-                }
-                let click = CaptureClick {
-                    revision: session.ui().model().revision,
-                    presentation_id: session.ui().backend().presentation_id(),
-                    rect,
-                    origin: session.ui().backend().window_origin(),
-                    action: session.ui_mut().backend_mut().handle_pointer(event),
-                };
-                CAPTURE_CLICK.with(|pending| *pending.borrow_mut() = Some(click));
-                if unsafe {
-                    PostThreadMessageW(GetCurrentThreadId(), WM_CAPTURE, WPARAM(0), LPARAM(0))
-                }
-                .is_err()
-                {
-                    CAPTURE_CLICK.with(|click| click.borrow_mut().take());
-                    return false;
-                }
-                return true;
-            }
-            let accepted = session.handle_pointer(event).unwrap_or(false);
-            if session.ui().needs_refresh() {
-                let _ = unsafe {
-                    PostThreadMessageW(GetCurrentThreadId(), WM_POINTER, WPARAM(0), LPARAM(0))
-                };
-            }
-            accepted
-        });
-        if accepted && message == WM_LBUTTONDOWN {
-            BUTTON_DOWN.with(|down| down.replace(true));
+        CAPTURE_CLICK.with(|pending| *pending.borrow_mut() = Some(click));
+        if unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_CAPTURE, WPARAM(0), LPARAM(0)) }
+            .is_err()
+        {
+            CAPTURE_CLICK.with(|click| click.borrow_mut().take());
+        }
+        return;
+    }
+    if let Err(error) = session.handle_pointer(event) {
+        startup::event(format_args!("UI pointer failed: {error}"));
+    }
+    match event {
+        // Pressed decoration expires after a second; repaint when it does.
+        PointerEvent::LeftPress { .. } if session.ui().needs_refresh() => {
             PRESS_TIMER.with(|timer| {
-                let old = *timer.borrow();
+                let old = timer.replace(0);
                 if old != 0 {
                     let _ = unsafe { KillTimer(None, old) };
                 }
                 *timer.borrow_mut() = unsafe { SetTimer(None, 0, 1000, None) };
-            });
-        } else if owned_release {
-            PRESS_TIMER.with(|timer| {
-                let id = timer.replace(0);
-                if id != 0 {
-                    let _ = unsafe { KillTimer(None, id) };
-                }
-            });
+            })
         }
-        accepted || owned_release
-    })
-    .unwrap_or(false);
-    if consumed {
-        LRESULT(1)
-    } else {
-        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+        PointerEvent::LeftRelease { .. } | PointerEvent::Cancel => PRESS_TIMER.with(|timer| {
+            let id = timer.replace(0);
+            if id != 0 {
+                let _ = unsafe { KillTimer(None, id) };
+            }
+        }),
+        _ => {}
     }
 }

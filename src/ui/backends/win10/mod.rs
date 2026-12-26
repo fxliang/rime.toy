@@ -210,6 +210,12 @@ impl Interaction {
                 Hit::Previous => Some(UiAction::ScrollCandidates { down: false }),
                 Hit::Next => Some(UiAction::ScrollCandidates { down: true }),
             },
+            PointerEvent::Leave => {
+                if self.hovered.take().is_some() {
+                    self.repaint = true;
+                }
+                None
+            }
             PointerEvent::Cancel => {
                 self.repaint |= self.pressed.is_some() || self.hovered.is_some();
                 self.pressed = None;
@@ -262,5 +268,27 @@ mod tests {
         assert_eq!(state.handle(press, Some(Hit::Previous), &model), None);
         model.context.total_pages = 1;
         assert_eq!(state.handle(press, Some(Hit::Next), &model), None);
+    }
+
+    #[test]
+    fn leave_clears_hover_but_keeps_press() {
+        let mut model = UiModel::default();
+        model.context.candidates.push(Candidate::default());
+        let mut state = Interaction::default();
+        state.handle(
+            PointerEvent::Move { x: 0, y: 0 },
+            Some(Hit::Candidate(0)),
+            &model,
+        );
+        state.repaint = false;
+        state.handle(PointerEvent::Leave, None, &model);
+        assert!(state.repaint && state.hovered.is_none());
+        state.repaint = false;
+        state.handle(PointerEvent::Leave, None, &model);
+        assert!(!state.repaint, "repeated leave must not request repaint");
+        let press = PointerEvent::LeftPress { x: 0, y: 0 };
+        state.handle(press, Some(Hit::Candidate(0)), &model);
+        state.handle(PointerEvent::Leave, None, &model);
+        assert_eq!(state.pressed, Some(0));
     }
 }

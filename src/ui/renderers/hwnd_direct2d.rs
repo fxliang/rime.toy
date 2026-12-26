@@ -737,6 +737,9 @@ unsafe extern "system" fn window_proc(
     thread: usize,
 ) -> LRESULT {
     unsafe {
+        if let Some(result) = super::input::handle_message(hwnd, msg, wp, lp) {
+            return result;
+        }
         match msg {
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
@@ -745,16 +748,7 @@ unsafe extern "system" fn window_proc(
                 let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(0), LPARAM(0));
                 return LRESULT(0);
             }
-            WM_MOUSEMOVE => {
-                let mut point = POINT {
-                    x: (lp.0 as u32 as u16 as i16) as i32,
-                    y: ((lp.0 as u32 >> 16) as u16 as i16) as i32,
-                };
-                let _ = ClientToScreen(hwnd, &mut point);
-                crate::candidate::queue_pointer(point.x, point.y);
-            }
             WM_ERASEBKGND => return LRESULT(1),
-            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_DPICHANGED | WM_DISPLAYCHANGE => {
                 let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(0), LPARAM(0));
             }
