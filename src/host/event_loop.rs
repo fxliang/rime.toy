@@ -19,10 +19,9 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS,
-    KillTimer, LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, SetTimer, SetWindowsHookExW,
-    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER,
+    CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, KillTimer, MSG, PM_NOREMOVE,
+    PeekMessageW, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 use windows::core::Error;
 
@@ -544,7 +543,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
         return unsafe { CallNextHookEx(None, code, wparam, lparam) };
     }
     let key = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-    if key.flags & LLKHF_INJECTED != KBDLLHOOKSTRUCT_FLAGS(0) {
+    if super::keyboard::bypass_engine(key) {
         return unsafe { CallNextHookEx(None, code, wparam, lparam) };
     }
     let action = match wparam.0 as u32 {
@@ -555,23 +554,45 @@ unsafe extern "system" fn low_level_keyboard_proc(
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         RUNTIME.with(|runtime| {
             let Ok(mut runtime) = runtime.try_borrow_mut() else {
+                crate::startup::debug(format_args!(
+                    "KEY SKIP runtime_busy vk={:#x} scan={:#x} flags={:#x} action={action:?}",
+                    key.vkCode, key.scanCode, key.flags.0
+                ));
                 return None;
             };
             let runtime = runtime.as_mut()?;
+            runtime.keyboard.synchronize_modifiers(key);
             if tray::menu_open() {
                 let _ = runtime.keyboard.event(key, action);
+                runtime.keyboard.finish_event(key, action, false);
                 return None;
             }
             runtime.sync_input_target();
-            let (event, repeat) = runtime.keyboard.event(key, action)?;
+            let Some((event, repeat)) = runtime.keyboard.event(key, action) else {
+                crate::startup::debug(format_args!(
+                    "KEY UNMAPPED vk={:#x} scan={:#x} flags={:#x} action={action:?}",
+                    key.vkCode, key.scanCode, key.flags.0
+                ));
+                return None;
+            };
             let target = runtime.input_target;
             let result = runtime.host.process_key(event);
             crate::startup::debug(format_args!(
-                "KEY keysym={:#x} action={:?} result={:?}",
+                "KEY vk={:#x} scan={:#x} flags={:#x} keysym={:#x} modifiers={:#x} action={:?} result={:?} commit_units={}",
+                key.vkCode,
+                key.scanCode,
+                key.flags.0,
                 event.keysym,
+                event.modifiers.bits(),
                 event.action,
-                result.as_ref().map(|update| update.consumed)
+                result.as_ref().map(|update| update.consumed),
+                result.as_ref().ok().and_then(|update| update.commit.as_ref()).map_or(0, |text| text.encode_utf16().count())
             ));
+            runtime.keyboard.finish_event(
+                key,
+                action,
+                result.as_ref().is_ok_and(|update| update.consumed),
+            );
             runtime.sync_input_target();
             runtime.schedule_refresh();
             let update = result.ok()?;
@@ -587,6 +608,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
         && target.is_current()
     {
         super::injection::inject_unicode(commit);
+    } else if matches!(&outcome, Some((_, Some(_), _))) {
+        crate::startup::debug("COMMIT SKIP target_changed");
     }
     if action == KeyAction::Press && outcome.is_some_and(|(consumed, _, _)| consumed) {
         return LRESULT(1);

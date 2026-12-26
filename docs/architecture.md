@@ -227,6 +227,16 @@ UI 成功呈现后，通过独立合并槽回传 `UiPresentation { revision, nav
 6. UI 通道保留最新快照，未读取的中间快照会被替换。
 7. UI 后台收发线程通知自己的消息循环，`UiSession::flush_ui()` 接收快照并调用 view 呈现。
 
+键盘状态在每次 hook 事件前，通过 `GetAsyncKeyState` 高位清除已松开的左右
+Shift/Ctrl/Alt/Win，补偿 Win+L 锁屏等情况下桌面 hook 漏掉的释放。当前事件对应的
+修饰键不读取旧异步状态，由 hook 事件更新；被本程序拦截的修饰键按下不使用系统
+异步状态判定释放，避免将没有传给系统的按下误当成已经松开。这里只修正本地状态，
+不向 Rime 补发释放；被拦截修饰键自身丢失释放的恢复仍有限制。
+通用 VK_SHIFT/VK_CONTROL/VK_MENU 根据扫描码/extended 位统一到左右键。
+仅绕过 VK_PACKET Unicode 文本及带本程序 commit 标记的注入事件；其他软件生成的
+虚拟键照常进入 Rime，以支持改键工具。commit 的 SendInput 结果检查实际事件数。
+具体排查与待验收项见 [键盘输入排查](keyboard-input.md)。
+
 通信发送失败时宿主保留待发送 model；绘制失败时基座保留待刷新 model。重试这些操作不重新执行引擎请求，也不重复 commit。
 
 commit 从不存入 UI model 或 UI 通道。意图队列保持 FIFO；成功消费一次后不会因重绘重放。

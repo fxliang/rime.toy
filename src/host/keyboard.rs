@@ -1,15 +1,20 @@
 use crate::protocol::key::{KeyAction, KeyEvent, Modifiers};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, GetKeyboardState, HKL, ToUnicodeEx,
+    GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, HKL, ToUnicodeEx,
 };
-use windows::Win32::UI::WindowsAndMessaging::{KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED,
+};
 
 pub(super) struct KeyboardState {
     keys: [u8; 256],
     last_keysyms: [u32; 256],
     pub(super) caps_lock: bool,
     layout: HKL,
+    consumed_modifiers: u8,
 }
+
+const MODIFIER_KEYS: [usize; 8] = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c];
 
 impl Default for KeyboardState {
     fn default() -> Self {
@@ -18,6 +23,7 @@ impl Default for KeyboardState {
             last_keysyms: [0; 256],
             caps_lock: false,
             layout: HKL::default(),
+            consumed_modifiers: 0,
         }
     }
 }
@@ -36,7 +42,7 @@ impl KeyboardState {
         key: &KBDLLHOOKSTRUCT,
         action: KeyAction,
     ) -> Option<(KeyEvent, bool)> {
-        let vk = key.vkCode as usize;
+        let vk = state_vk(key);
         if vk >= self.keys.len() {
             return None;
         }
@@ -97,6 +103,76 @@ impl KeyboardState {
             repeat,
         ))
     }
+
+    pub(super) fn synchronize_modifiers(&mut self, key: &KBDLLHOOKSTRUCT) {
+        self.reconcile_modifiers(key, |vk| unsafe { GetAsyncKeyState(vk as i32) < 0 });
+    }
+
+    fn reconcile_modifiers(
+        &mut self,
+        key: &KBDLLHOOKSTRUCT,
+        mut is_down: impl FnMut(usize) -> bool,
+    ) {
+        // WH_KEYBOARD_LL runs before the current event updates async state.
+        // Never overwrite the current modifier using its previous OS state.
+        let current = state_vk(key);
+        for (index, vk) in MODIFIER_KEYS.into_iter().enumerate() {
+            // A swallowed modifier press never reached the OS. Its async state
+            // cannot tell us whether the physical key has since been released.
+            if vk != current && self.consumed_modifiers & (1 << index) == 0 && !is_down(vk) {
+                self.keys[vk] &= !0x80;
+            }
+        }
+    }
+
+    pub(super) fn finish_event(
+        &mut self,
+        key: &KBDLLHOOKSTRUCT,
+        action: KeyAction,
+        consumed: bool,
+    ) {
+        if let Some(index) = MODIFIER_KEYS.iter().position(|&vk| vk == state_vk(key)) {
+            let bit = 1 << index;
+            if action == KeyAction::Release || !consumed {
+                self.consumed_modifiers &= !bit;
+            } else {
+                self.consumed_modifiers |= bit;
+            }
+        }
+    }
+}
+
+fn state_vk(key: &KBDLLHOOKSTRUCT) -> usize {
+    match key.vkCode {
+        0x10 => {
+            if key.scanCode == 0x36 {
+                0xa1
+            } else {
+                0xa0
+            }
+        }
+        0x11 => {
+            if key.flags.0 & 1 != 0 {
+                0xa3
+            } else {
+                0xa2
+            }
+        }
+        0x12 => {
+            if key.flags.0 & 1 != 0 {
+                0xa5
+            } else {
+                0xa4
+            }
+        }
+        vk => vk as usize,
+    }
+}
+
+pub(super) fn bypass_engine(key: &KBDLLHOOKSTRUCT) -> bool {
+    key.vkCode == 0xe7 // VK_PACKET carries Unicode text, not a Rime key.
+        || (key.flags & LLKHF_INJECTED != KBDLLHOOKSTRUCT_FLAGS(0)
+            && key.dwExtraInfo == super::injection::COMMIT_INPUT_TAG)
 }
 
 fn key_to_keysym(key: &KBDLLHOOKSTRUCT, keyboard: &[u8; 256], layout: HKL) -> Option<u32> {
@@ -112,7 +188,8 @@ fn key_to_keysym(key: &KBDLLHOOKSTRUCT, keyboard: &[u8; 256], layout: HKL) -> Op
         0x11 => Some(if extended { 0xffe4 } else { 0xffe3 }),
         0xa2 => Some(0xffe3),
         0xa3 => Some(0xffe4),
-        0x12 | 0xa4 => Some(0xffe9),
+        0x12 => Some(if extended { 0xffea } else { 0xffe9 }),
+        0xa4 => Some(0xffe9),
         0xa5 => Some(0xffea),
         0x13 => Some(0xff13),
         0x0c => Some(0xff0b),        // Clear
@@ -173,6 +250,118 @@ fn key_to_keysym(key: &KBDLLHOOKSTRUCT, keyboard: &[u8; 256], layout: HKL) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(vk: u32) -> KBDLLHOOKSTRUCT {
+        KBDLLHOOKSTRUCT {
+            vkCode: vk,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn injected_space_reaches_engine_but_own_commits_and_unicode_packets_do_not() {
+        let mut space = key(0x20);
+        space.flags = LLKHF_INJECTED;
+        assert!(!bypass_engine(&space));
+        let mut state = KeyboardState::default();
+        let (event, _) = state.event(&space, KeyAction::Press).unwrap();
+        assert_eq!(event.keysym, 0x20);
+        assert_eq!(event.modifiers.bits(), 0);
+        space.dwExtraInfo = super::super::injection::COMMIT_INPUT_TAG;
+        assert!(bypass_engine(&space));
+        let mut packet = key(0xe7);
+        packet.flags = LLKHF_INJECTED;
+        assert!(bypass_engine(&packet));
+        assert!(!bypass_engine(&key(0x20)));
+    }
+
+    #[test]
+    fn missed_modifier_release_does_not_turn_next_space_into_a_shortcut() {
+        for vk in MODIFIER_KEYS {
+            let mut state = KeyboardState::default();
+            let modifier = key(vk as u32);
+            state.event(&modifier, KeyAction::Press).unwrap();
+            state.finish_event(&modifier, KeyAction::Press, false);
+            // The key was released while the hook could not observe it.
+            let space = key(0x20);
+            state.reconcile_modifiers(&space, |_| false);
+            let (event, _) = state.event(&space, KeyAction::Press).unwrap();
+            assert_eq!(event.keysym, 0x20);
+            assert_eq!(event.modifiers.bits(), 0, "vk={vk:#x}");
+        }
+    }
+
+    #[test]
+    fn reconciliation_preserves_held_and_swallowed_modifiers() {
+        for (vk, flag) in [
+            (0xa0, Modifiers::SHIFT),
+            (0xa1, Modifiers::SHIFT),
+            (0xa2, Modifiers::CONTROL),
+            (0xa3, Modifiers::CONTROL),
+            (0xa4, Modifiers::ALT),
+            (0xa5, Modifiers::ALT),
+            (0x5b, Modifiers::SUPER),
+            (0x5c, Modifiers::SUPER),
+        ] {
+            for consumed in [false, true] {
+                let mut state = KeyboardState::default();
+                let modifier = key(vk);
+                state.event(&modifier, KeyAction::Press).unwrap();
+                state.finish_event(&modifier, KeyAction::Press, consumed);
+                let space = key(0x20);
+                state.reconcile_modifiers(&space, |other| !consumed && other == vk as usize);
+                let (event, _) = state.event(&space, KeyAction::Press).unwrap();
+                assert!(
+                    event.modifiers.contains(flag),
+                    "vk={vk:#x} consumed={consumed}"
+                );
+                state.event(&modifier, KeyAction::Release).unwrap();
+                state.finish_event(&modifier, KeyAction::Release, false);
+                let (event, _) = state.event(&space, KeyAction::Press).unwrap();
+                assert!(!event.modifiers.contains(flag));
+            }
+        }
+    }
+
+    #[test]
+    fn current_modifier_uses_hook_event_instead_of_previous_async_state() {
+        let mut state = KeyboardState::default();
+        let shift = key(0xa0);
+        state.reconcile_modifiers(&shift, |_| false);
+        state.event(&shift, KeyAction::Press).unwrap();
+        state.reconcile_modifiers(&shift, |_| false);
+        let (event, repeat) = state.event(&shift, KeyAction::Press).unwrap();
+        assert!(repeat);
+        assert!(event.modifiers.contains(Modifiers::SHIFT));
+        state.reconcile_modifiers(&shift, |_| true);
+        let (event, _) = state.event(&shift, KeyAction::Release).unwrap();
+        assert!(!event.modifiers.contains(Modifiers::SHIFT));
+    }
+
+    #[test]
+    fn generic_modifier_events_update_the_corresponding_side() {
+        for (vk, scan, extended, flag, keysym) in [
+            (0x10, 0x2a, false, Modifiers::SHIFT, 0xffe1),
+            (0x10, 0x36, false, Modifiers::SHIFT, 0xffe2),
+            (0x11, 0x1d, false, Modifiers::CONTROL, 0xffe3),
+            (0x11, 0x1d, true, Modifiers::CONTROL, 0xffe4),
+            (0x12, 0x38, false, Modifiers::ALT, 0xffe9),
+            (0x12, 0x38, true, Modifiers::ALT, 0xffea),
+        ] {
+            let mut state = KeyboardState::default();
+            let mut modifier = key(vk);
+            modifier.scanCode = scan;
+            modifier.flags = KBDLLHOOKSTRUCT_FLAGS(u32::from(extended));
+            let (event, _) = state.event(&modifier, KeyAction::Press).unwrap();
+            assert_eq!(event.keysym, keysym);
+            assert!(event.modifiers.contains(flag));
+            let (event, _) = state.event(&key(0x20), KeyAction::Press).unwrap();
+            assert!(event.modifiers.contains(flag));
+            let (event, _) = state.event(&modifier, KeyAction::Release).unwrap();
+            assert_eq!(event.keysym, keysym);
+            assert!(!event.modifiers.contains(flag));
+        }
+    }
 
     #[test]
     fn both_windows_keys_preserve_super_on_letter_press_repeat_and_release() {
