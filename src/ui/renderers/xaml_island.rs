@@ -127,7 +127,9 @@ impl XamlIslandRenderer {
         let child = HWND(unsafe { native.WindowHandle()? }.cast());
         unsafe {
             let style = GetWindowLongPtrW(child, GWL_EXSTYLE);
-            SetWindowLongPtrW(child, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+            // On 32-bit targets Get/SetWindowLongPtrW map to the i32
+            // Get/SetWindowLongW signatures.
+            SetWindowLongPtrW(child, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as _);
             SetWindowSubclass(child, Some(window_proc), repaint as usize, thread as usize).ok()?;
         }
         Ok(Self {
@@ -611,7 +613,7 @@ mod tests {
                 HTCLIENT as isize
             );
             assert_ne!(
-                unsafe { GetWindowLongPtrW(renderer.child, GWL_EXSTYLE) }
+                unsafe { GetWindowLongPtrW(renderer.child, GWL_EXSTYLE) } as isize
                     & WS_EX_NOACTIVATE.0 as isize,
                 0
             );
