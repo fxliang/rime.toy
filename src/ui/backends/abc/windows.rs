@@ -91,6 +91,15 @@ fn rgb(value: u32) -> SceneColor {
     }
 }
 
+fn scene_color(color: (u8, u8, u8, u8)) -> SceneColor {
+    SceneColor {
+        red: color.0,
+        green: color.1,
+        blue: color.2,
+        alpha: color.3,
+    }
+}
+
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect {
         x: left,
@@ -479,6 +488,8 @@ impl AbcBackend {
                 Hit::NextDecorative => "decoration:next".into(),
             };
             scene.hit_regions.push(HitRegion { id, rect: bounds });
+            let highlighted =
+                matches!(cell.hit, Hit::Candidate(i) if i == self.model.context.highlighted);
             if pressed {
                 scene.nodes.push(SceneNode::FillRect {
                     rect: bounds,
@@ -504,7 +515,13 @@ impl AbcBackend {
                         },
                         text: format!("{}:{}", index + 1, candidate.text),
                         font: normal_font(self.settings.font_point),
-                        color: rgb(if usable { 0x800080 } else { 0x808080 }),
+                        color: if !usable {
+                            rgb(0x808080)
+                        } else if highlighted {
+                            scene_color(self.settings.highlight_rgba())
+                        } else {
+                            rgb(0x800080)
+                        },
                         flow: Default::default(),
                         line_spacing: None,
                         caret: None,
@@ -881,10 +898,20 @@ mod tests {
                 candidates.scene.size.width >= crate::ui::backends::abc::MIN_CANDIDATE_WIDTH
                     && candidates.scene.size.width < 127.0
             );
-            assert!(candidates.scene.nodes.iter().any(|node| matches!(
-                node,
-                SceneNode::Text { text, .. } if text == "1:你"
-            )));
+            let candidate_colors: Vec<(&str, (u8, u8, u8))> = candidates
+                .scene
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    SceneNode::Text { text, color, .. } if text == "1:你" || text == "2:泥" => {
+                        Some((text.as_str(), (color.red, color.green, color.blue)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(candidate_colors.len(), 2);
+            assert!(candidate_colors.contains(&("1:你", (0x00, 0x00, 0xff))));
+            assert!(candidate_colors.contains(&("2:泥", (0x80, 0x00, 0x80))));
             assert_eq!(candidates.scene.hit_regions.len(), 6);
             let renderer = backend.renderer.borrow();
             let preedit_origin = renderer.surface_origin(SurfaceId::Preedit).unwrap();
@@ -936,6 +963,7 @@ mod tests {
         // Page controls act on release and report the engine paging action.
         model.revision = 2;
         model.context.total_pages = 2;
+        model.context.highlighted = 1;
         model.context.candidates[0].text = "你 jgy".into();
         model.context.candidates[0].comment = "这是候选注释 comment jgy".into();
         host.publish_model(model.clone()).unwrap();
@@ -944,6 +972,28 @@ mod tests {
             let backend = session.ui().backend();
             let scene = backend.view.candidate_scene();
             assert!(scene.size.width > super::super::MIN_CANDIDATE_WIDTH);
+            let highlighted_color = scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Text { text, color, .. } if text == "2:泥" => {
+                        Some((color.red, color.green, color.blue))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(highlighted_color, (0x00, 0x00, 0xff));
+            let normal_color = scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Text { text, color, .. } if text == "1:你 jgy" => {
+                        Some((color.red, color.green, color.blue))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(normal_color, (0x80, 0x00, 0x80));
             let (bounds, text, font) = scene
                 .nodes
                 .iter()
@@ -1019,9 +1069,12 @@ mod tests {
         );
         session.flush_ui().unwrap();
 
-        // Hiding comments also removes their contribution to the window width.
+        // Hiding comments also removes their contribution to the window width;
+        // live reload of the highlight color recolors only the active candidate.
+        let custom: Settings = toml::from_str("highlight_color='#123456'").unwrap();
         session.ui_mut().backend_mut().view.configure(Settings {
             show_comment: false,
+            highlight_color: custom.highlight_color,
             ..Default::default()
         })?;
         session.ui_mut().mark_dirty();
@@ -1031,6 +1084,17 @@ mod tests {
         assert!(!scene.nodes.iter().any(|node| matches!(
             node, SceneNode::Text { text, .. } if text == "这是候选注释 comment jgy"
         )));
+        let highlighted_color = scene
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                SceneNode::Text { text, color, .. } if text == "2:泥" => {
+                    Some((color.red, color.green, color.blue))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(highlighted_color, (0x12, 0x34, 0x56));
 
         // The independent square mode indicator replaces candidates/preedit.
         model.revision = 3;

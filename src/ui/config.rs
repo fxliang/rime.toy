@@ -465,9 +465,10 @@ mod tests {
             ),
             ("SimSun", 12.0, true)
         );
+        assert_eq!(settings.highlight_rgba(), (0x00, 0x00, 0xff, 0xff));
         std::fs::write(
             path,
-            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false\n[backends.legacy]\nunknown=true",
+            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false\nhighlight_color='#123456'\n[backends.legacy]\nunknown=true",
         )
         .unwrap();
         let BackendConfig::Abc(settings) = UiConfig::load_backend(path, true).unwrap() else {
@@ -476,14 +477,16 @@ mod tests {
         assert_eq!(settings.font_face, "Microsoft YaHei");
         assert_eq!(settings.font_point, 16.0);
         assert!(!settings.antialiasing);
+        assert_eq!(settings.highlight_rgba(), (0x12, 0x34, 0x56, 0xff));
         let stored = UiConfig::backend_settings(path, "abc").unwrap();
         assert_eq!(stored["font_face"], "Microsoft YaHei");
         assert_eq!(stored["font_point"], 16.0);
         assert_eq!(stored["antialiasing"], false);
+        assert_eq!(stored["highlight_color"], "#123456");
         UiConfig::apply_backend_settings(
             path,
             "abc",
-            &serde_json::json!({"font_face": "SimSun", "font_point": 18.0, "antialiasing": true, "show_comment": false}),
+            &serde_json::json!({"font_face": "SimSun", "font_point": 18.0, "antialiasing": true, "show_comment": false, "highlight_color": "#0f0"}),
         )
         .unwrap();
         let BackendConfig::Abc(settings) = UiConfig::load_backend(path, true).unwrap() else {
@@ -498,9 +501,13 @@ mod tests {
             ("SimSun", 18.0, true)
         );
         assert!(!settings.show_comment);
+        assert_eq!(settings.highlight_rgba(), (0x00, 0xff, 0x00, 0xff));
         for body in [
             "antialiasing='no'",
             "show_comment='no'",
+            "highlight_color='blue'",
+            "highlight_color='#12'",
+            "highlight_color=1.5",
             "unknown=true",
             "font_face=''",
             "font_face=\"   \"",

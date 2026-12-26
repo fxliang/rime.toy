@@ -3,6 +3,7 @@
 mod windows;
 
 use crate::protocol::model::{Rect, UiModel};
+use crate::ui::backends::legacy::settings::{ColorFormat, ColorValue};
 use serde::Deserialize;
 use std::io;
 pub use windows::AbcBackend;
@@ -15,6 +16,9 @@ pub struct Settings {
     pub font_point: f32,
     pub antialiasing: bool,
     pub show_comment: bool,
+    /// Candidate highlight text color; uses legacy ColorValue syntax with
+    /// standard RGBA channel order so `#RRGGBB` and `0xRRGGBB` stay intuitive.
+    pub highlight_color: ColorValue,
 }
 
 impl Default for Settings {
@@ -24,11 +28,17 @@ impl Default for Settings {
             font_point: 12.0,
             antialiasing: true,
             show_comment: true,
+            highlight_color: ColorValue::rgb(0x00, 0x00, 0xff),
         }
     }
 }
 
 impl Settings {
+    pub(crate) fn highlight_rgba(&self) -> (u8, u8, u8, u8) {
+        let color = self.highlight_color.decode(ColorFormat::Rgba);
+        (color.0, color.1, color.2, color.3)
+    }
+
     pub fn validate(&self) -> io::Result<()> {
         if self.font_face.trim().is_empty()
             || self.font_face.contains('\0')
@@ -451,5 +461,32 @@ mod tests {
         assert_eq!(gesture.pressed, None);
         assert_eq!(gesture.hovered, None);
         assert!(gesture.repaint);
+    }
+
+    #[test]
+    fn highlight_color_uses_legacy_color_syntax_with_rgba_order() {
+        assert_eq!(
+            Settings::default().highlight_rgba(),
+            (0x00, 0x00, 0xff, 0xff)
+        );
+        for (config, expected) in [
+            ("highlight_color = '#00f'", (0x00, 0x00, 0xff, 0xff)),
+            ("highlight_color = '#123456'", (0x12, 0x34, 0x56, 0xff)),
+            ("highlight_color = '#12345680'", (0x12, 0x34, 0x56, 0x80)),
+            ("highlight_color = '0xabcdef'", (0xab, 0xcd, 0xef, 0xff)),
+            ("highlight_color = 0x112233", (0x11, 0x22, 0x33, 0xff)),
+        ] {
+            let settings: Settings = toml::from_str(config).unwrap();
+            assert_eq!(settings.highlight_rgba(), expected, "{config}");
+        }
+        for config in [
+            "highlight_color = 'blue'",
+            "highlight_color = '#12'",
+            "highlight_color = '#123456789'",
+            "highlight_color = true",
+            "highlight_color = 1.5",
+        ] {
+            assert!(toml::from_str::<Settings>(config).is_err(), "{config}");
+        }
     }
 }

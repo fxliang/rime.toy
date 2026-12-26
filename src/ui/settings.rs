@@ -88,6 +88,7 @@ pub fn schema(backend: &str) -> Option<SettingsSchema> {
                 number("font_point", "Font size", 12.0, 6.0, 72.0),
                 boolean("antialiasing", "Antialiasing", true),
                 boolean("show_comment", "Show comments", true),
+                text("highlight_color", "Highlight color", "#0000ff"),
             ],
         ),
         _ => return None,
@@ -104,7 +105,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abc_schema_exposes_font_and_antialiasing_settings() {
+    fn abc_schema_exposes_font_antialiasing_and_highlight_settings() {
         let result = self::schema("abc").unwrap();
         assert_eq!(result.backend, "abc");
         assert_eq!(
@@ -113,7 +114,13 @@ mod tests {
                 .iter()
                 .map(|field| field.key.as_str())
                 .collect::<Vec<_>>(),
-            ["font_face", "font_point", "antialiasing", "show_comment"]
+            [
+                "font_face",
+                "font_point",
+                "antialiasing",
+                "show_comment",
+                "highlight_color"
+            ]
         );
         assert_eq!(
             result.fields[0].kind,
@@ -137,6 +144,12 @@ mod tests {
         assert_eq!(
             result.fields[3].kind,
             SettingsFieldKind::Boolean { default: true }
+        );
+        assert_eq!(
+            result.fields[4].kind,
+            SettingsFieldKind::Text {
+                default: "#0000ff".into()
+            }
         );
         assert!(self::schema("rune").is_none());
     }

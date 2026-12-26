@@ -406,7 +406,7 @@ mod tests {
         view.update(&UiModel::default())?;
         std::fs::write(
             file.path(),
-            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false",
+            "backend='abc'\n[backends.abc]\nfont_face='Microsoft YaHei'\nfont_point=16\nantialiasing=false\nhighlight_color='#123456'",
         )?;
         view.reload_config(file.path())?;
         assert_eq!(view.name(), "abc");
@@ -414,6 +414,7 @@ mod tests {
         for text in [
             "backend='abc'\n[backends.abc]\nunknown=true",
             "backend='abc'\n[backends.abc]\nantialiasing='no'",
+            "backend='abc'\n[backends.abc]\nhighlight_color='blue'",
             "backend='abc'\n[backends.abc]\nfont_face=''",
             "backend='abc'\n[backends.abc]\nfont_point=0",
         ] {

@@ -20,7 +20,7 @@ enum RawColor {
 
 /// TOML integer parsing discards leading zeroes. Keep explicit alpha separately
 /// until the enclosing scheme's channel order is known.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(try_from = "RawColor")]
 pub struct ColorValue {
     value: u32,
@@ -77,7 +77,14 @@ impl TryFrom<RawColor> for ColorValue {
 }
 
 impl ColorValue {
-    fn decode(self, format: ColorFormat) -> Color {
+    pub(crate) const fn rgb(red: u8, green: u8, blue: u8) -> Self {
+        Self {
+            value: ((red as u32) << 16) | ((green as u32) << 8) | blue as u32,
+            alpha: false,
+        }
+    }
+
+    pub(crate) fn decode(self, format: ColorFormat) -> Color {
         let [a, b, c, d] = self.value.to_be_bytes();
         match (format, self.alpha) {
             (ColorFormat::Abgr, _) => Color(d, c, b, if self.alpha { a } else { 255 }),

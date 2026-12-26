@@ -17,6 +17,7 @@ backend = "legacy"
 # font_point = 12
 # antialiasing = true
 # show_comment = true
+# highlight_color = "#0000ff" # 高亮候选文字色；支持 # / 0x / 整数及 RGBA 通道顺序
 
 # 可选：应用样式（全局 style → schema_styles → app_styles，原始字段逐层合并）。
 # 按 EXE 文件名精确匹配，忽略大小写；由 host 提供身份，UI 自行选择样式。

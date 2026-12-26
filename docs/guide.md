@@ -20,6 +20,7 @@ font_face = "SimSun"
 font_point = 12
 antialiasing = true
 show_comment = true
+highlight_color = "#0000ff"
 ```
 
 `abc` 后端参照 Weasel-RS 的 ABC 主题重新实现：独立预编辑输入框、自动宽高的候选窗
@@ -38,7 +39,11 @@ show_comment = true
   与候选文字保留间距并计入宽度测量；宽度受当前显示器工作区约束（优先保留最小
   尺寸），超长单条文字直接裁切。
 - `show_comment` 默认 `true`；设为 `false` 隐藏注释，注释不再占用宽度，支持热重载。
-- `antialiasing` 默认 `true`。仅支持这四项，未知字段会报错；与 `win10` 一样不继承
+- `highlight_color` 默认 `#0000ff`（蓝色），只改变当前高亮候选的文字颜色，不绘制高亮背景；
+  颜色写法沿用 legacy 的 `ColorValue`：整数或带 `#` / `0x` / `0X` 的 3/4/6/8 位十六进制，
+  省略 alpha 视为不透明，8 位按 `RRGGBBAA` 解释（例如 `#12345680`）。非法颜色在启动或
+  热重载时被拒绝并保留旧配置，支持热重载。
+- `antialiasing` 默认 `true`。仅支持这五项，未知字段会报错；与 `win10` 一样不继承
   legacy 样式，不支持主题明暗、配色、阴影/圆角、截图、竖排/全屏、预览模式、方案/
   应用样式覆盖或字体文件。
 
