@@ -17,6 +17,12 @@ use windows::core::{Error, Interface, Result, w};
 
 const WINDOW_CORNER_RADIUS: f32 = 8.0;
 
+// Get/SetWindowLongPtrW map to the i32 Get/SetWindowLongW signatures on x86.
+#[cfg(target_pointer_width = "64")]
+type WindowLongPtr = isize;
+#[cfg(target_pointer_width = "32")]
+type WindowLongPtr = i32;
+
 struct Window(HWND);
 impl Drop for Window {
     fn drop(&mut self) {
@@ -127,9 +133,11 @@ impl XamlIslandRenderer {
         let child = HWND(unsafe { native.WindowHandle()? }.cast());
         unsafe {
             let style = GetWindowLongPtrW(child, GWL_EXSTYLE);
-            // On 32-bit targets Get/SetWindowLongPtrW map to the i32
-            // Get/SetWindowLongW signatures.
-            SetWindowLongPtrW(child, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as _);
+            SetWindowLongPtrW(
+                child,
+                GWL_EXSTYLE,
+                style | WS_EX_NOACTIVATE.0 as WindowLongPtr,
+            );
             SetWindowSubclass(child, Some(window_proc), repaint as usize, thread as usize).ok()?;
         }
         Ok(Self {
