@@ -58,7 +58,7 @@ fn generate_xaml_bindings() {
 
 fn compile_caret_probes() {
     for file in [
-        "scripts/build-caret-probes.ps1",
+        "crates/build-support/src/caret.rs",
         "resource/caret-probe-x86.asm",
         "resource/caret-probe-x64.asm",
     ] {
@@ -80,18 +80,17 @@ fn compile_caret_probes() {
         "aarch64" => "arm64",
         other => panic!("unsupported caret build host: {other}"),
     };
-    let status = Command::new("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg("scripts/build-caret-probes.ps1")
-        .arg("-Output")
-        .arg(env::var_os("OUT_DIR").unwrap())
-        .args(["-HostArch", host_arch])
-        .status()
-        .expect("failed to run the caret probe assembler script");
-    assert!(status.success(), "caret probe generation failed: {status}");
+    rime_toy_build_support::build_caret_probes(
+        &PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()),
+        &PathBuf::from(env::var_os("OUT_DIR").unwrap()),
+        host_arch,
+    )
+    .expect("caret probe generation failed");
 }
 
 fn compile_resource() -> PathBuf {
+    println!("cargo:rerun-if-env-changed=RC");
+    println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         panic!("Windows icon resources require a Windows target");
     }
@@ -135,10 +134,10 @@ fn find_resource_compiler() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    if let Some(path) = find_on_path(&["rc.exe", "llvm-rc.exe"]) {
+    if let Some(path) = find_on_path(&["rc.exe"]) {
         return Some(path);
     }
-    find_windows_sdk_rc()
+    find_windows_sdk_rc().or_else(|| find_on_path(&["llvm-rc.exe"]))
 }
 
 fn find_on_path(names: &[&str]) -> Option<PathBuf> {

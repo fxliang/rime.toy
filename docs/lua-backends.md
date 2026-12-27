@@ -31,19 +31,17 @@ actions use `{kind = "select", index = n}` or
 `{kind = "page", down = boolean}`. The host validates geometry, node counts,
 candidate indices, and actions again.
 
-The project build script enables Lua by default, including its embedded Lua 5.4
+The build task enables Lua by default, including its embedded Lua 5.4
 runtime. GitHub release ZIPs include `backend/example.lua/backend.toml` and
 `backend.lua`; users can select `lua:example.lua` from the backend menu after
 extracting the package, without installing Lua separately.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass `
-  -File scripts/build.ps1 -Release `
-  -Target x86_64-pc-windows-msvc
+cargo xtask build --release --target x86_64-pc-windows-msvc
 ```
 
 WASM reuse/skip options and verification results are documented in
-[Build validation](build-validation.md). `-UiFeatures ui-runtime` explicitly
+[Build validation](build-validation.md). `--ui-features ui-runtime` explicitly
 opts out of Lua support.
 
 Lua source is limited to 1 MiB. The host removes filesystem, process,

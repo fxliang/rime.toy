@@ -95,36 +95,35 @@ jobs:
 
       - name: Verify generated UI protocol
         run: |
-          ./scripts/generate-ui-protocol.ps1
+          cargo.exe xtask generate-ui-protocol
+          if ($LASTEXITCODE -ne 0) { throw "UI protocol generation failed." }
           git diff --exit-code -- src/transport/generated/rime.toy.ui.v1.rs
 
-      - name: Check formatting and build scripts
+      - name: Check tooling and fallback scripts
         run: |
-          cargo.exe fmt --all -- --check
-          if ($LASTEXITCODE -ne 0) { throw "Rust format check failed." }
+          cargo.exe xtask check --target '${{ matrix.target }}'
+          if ($LASTEXITCODE -ne 0) { throw "xtask checks failed." }
           & ./tests/build_scripts.ps1
-          & ./tests/build_boundaries.ps1 -Target '${{ matrix.target }}'
           & ./tests/test_script_args.ps1
-          & ./scripts/check-licenses.ps1
           & ./tests/license_inventory.ps1
 
       - name: Build release
-        run: ./scripts/build.ps1 -Release -Target '${{ matrix.target }}'
+        run: cargo.exe xtask build --release --target '${{ matrix.target }}'
 
       - name: Run tests
         if: matrix.run-tests
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --features lua-ui --all-targets --quiet '--' --test-threads=1
+        run: cargo.exe xtask test --target '${{ matrix.target }}' --features lua-ui --all-targets --quiet '--' --test-threads=1
 
       - name: Compile ARM64 tests
         if: ${{ !matrix.run-tests }}
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --features lua-ui --all-targets --quiet
+        run: cargo.exe xtask test --target '${{ matrix.target }}' --no-run --features lua-ui --all-targets --quiet
 
       - name: Test Rust WASM backends
         if: matrix.run-tests
-        run: ./scripts/test-wasm.ps1 -Target '${{ matrix.target }}' -UseExistingWasm
+        run: cargo.exe xtask test-wasm --target '${{ matrix.target }}' --use-existing-wasm
 
       - name: Package
-        run: ./scripts/package.ps1 -Target '${{ matrix.target }}' -Version $env:PACKAGE_VERSION
+        run: cargo.exe xtask package --target '${{ matrix.target }}' --version $env:PACKAGE_VERSION
 
       - uses: actions/upload-artifact@v7
         with:
@@ -160,7 +159,7 @@ jobs:
           cache-on-failure: false
 
       - name: Run UI protocol integration checks
-        run: ./scripts/test-ui-protocol.ps1
+        run: cargo.exe xtask test-ui-protocol
 
   release:
     name: Publish release

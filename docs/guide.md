@@ -421,30 +421,30 @@ legacy 的 `[backends.legacy.style]` 支持 `preedit_type = "composition" | "pre
 ## 构建验证
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1
-powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Release
-powershell -ExecutionPolicy Bypass -File scripts/test.ps1
-powershell -ExecutionPolicy Bypass -File tests/build_scripts.ps1
+cargo xtask build
+cargo xtask build --release
+cargo xtask test
+cargo xtask check
 ```
 
-构建与测试脚本按 Rust target 选择官方 [librime 1.19.0 Release](https://github.com/rime/librime/releases/tag/1.19.0) 的 MSVC 预构建包，缺失时自动下载并校验 SHA-256。版本、URL、三种架构的包校验值记录在 `scripts/librime-assets.json`。依赖保存在 `third_party/librime/1.19.0/{x86,x64,arm64}/dist`，下载和解压缓存也按架构隔离；这些目录不提交。DLL 的 PE 架构必须与 target 一致。
+xtask 按 Rust target 选择官方 [librime 1.19.0 Release](https://github.com/rime/librime/releases/tag/1.19.0) 的 MSVC 预构建包，缺失时自动下载并校验 SHA-256。版本、URL、三种架构的包校验值记录在 `scripts/librime-assets.json`。依赖保存在 `third_party/librime/1.19.0/{x86,x64,arm64}/dist`，下载和解压缓存也按架构隔离；这些目录不提交。DLL 的 PE 架构必须与 target 一致。
 
-不指定 `-Target` 时使用 `rustc.exe -vV` 报告的 host。脚本始终显式传递 Cargo target，使用对应依赖及 `target/<target>/{debug,release}` 输出目录，防止机器配置改变实际编译架构：
+不指定 `--target` 时使用 `rustc.exe -vV` 报告的 host。任务始终显式传递 Cargo target，使用对应依赖及 `target/<target>/{debug,release}` 输出目录，防止机器配置改变实际编译架构：
 
 ```powershell
 rustup.exe target add i686-pc-windows-msvc x86_64-pc-windows-msvc aarch64-pc-windows-msvc wasm32-unknown-unknown
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target i686-pc-windows-msvc
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target aarch64-pc-windows-msvc
+cargo xtask build --release --target i686-pc-windows-msvc
+cargo xtask build --release --target x86_64-pc-windows-msvc
+cargo xtask build --release --target aarch64-pc-windows-msvc
 ```
 
-Windows 构建需具备 Rust MSVC、目标架构的 Visual Studio C++ 工具链与 Windows SDK、供 bindgen 使用的 libclang、7-Zip 24 或更新版的 `7z.exe`（旧版无法解压 ARM64 包中的部分文件）。脚本在 PATH 中优先选取新版 7-Zip。编译工具在构建主机执行，librime DLL/导入库和最终程序属于目标架构。测试脚本也支持 `-Target`；交叉编译测试可加 `-NoRun`，实际运行须在能运行目标架构程序的环境中完成。
+Windows 构建需具备 Rust MSVC、目标架构的 Visual Studio C++ 工具链与 Windows SDK、供 bindgen 使用的 libclang、Windows `curl.exe`、7-Zip 24 或更新版的 `7z.exe`（旧版无法解压 ARM64 包中的部分文件）。任务在 PATH 中查找符合版本要求的 7-Zip。编译工具在构建主机执行，librime DLL/导入库和最终程序属于目标架构。测试同样支持 `--target`；交叉编译测试可加 `--no-run`，实际运行须在能运行目标架构程序的环境中完成。
 
-GitHub Actions 始终从官方 Release 下载。需要 URL 前缀代理时，可给准备脚本传 `-Proxy "<代理 URL 前缀>"`，或设置 `RIME_TOY_GITHUB_PROXY` 后运行构建脚本；代理只包裹官方资产地址，不改变版本与校验值。CI 忽略该环境变量，显式传 `-Proxy` 则报错。
+GitHub Actions 始终从官方 Release 下载。需要 URL 前缀代理时，可运行 `cargo xtask prepare-librime --proxy "<代理 URL 前缀>"`，或设置 `RIME_TOY_GITHUB_PROXY` 后运行构建；代理只包裹官方资产地址，不改变版本与校验值。CI 忽略该环境变量，显式传 `--proxy` 则报错。
 
-构建与测试脚本临时设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，退出时恢复原值，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不再固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述脚本。
+xtask 为子进程设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，不修改当前进程环境，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述任务。原 PS1 入口保留作兼容兜底，完整命令与验证边界见[构建验证](build-validation.md)。
 
-构建脚本同时生成 `rime.toy.exe` 和不启用 librime feature 的 `rime.toy.ui.exe`，两者必须放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。Cargo 包名和 host binary target 为 `rime-toy`，crate 为 `rime_toy`，UI binary target 为 `rime-toy-ui`；构建脚本复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。构建脚本默认启用 Lua，发布包包含内嵌 runtime 及 Lua/WASM 示例，可在后端菜单选择，无需安装 Lua。默认 host 构建不引入具体 UI 后端及 Wasmi；完整回归使用 `scripts/test.ps1 --features lua-ui --all-targets`。
+构建任务同时生成 `rime.toy.exe` 和不启用 librime feature 的 `rime.toy.ui.exe`，两者必须放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。Cargo 包名和 host binary target 为 `rime-toy`，crate 为 `rime_toy`，UI binary target 为 `rime-toy-ui`；任务复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。默认 UI 启用 Lua，发布包包含内嵌 runtime 及 Lua/WASM 示例，可在后端菜单选择，无需安装 Lua。默认 host 构建不引入具体 UI 后端及 Wasmi；完整回归使用 `cargo xtask test --features lua-ui --all-targets`。
 
 x86/x64 host 构建需要 MSVC x64/x86 工具中的 `ml.exe`、`ml64.exe` 和 `link.exe`。探针由汇编源码生成并嵌入 host，生成文件只留在 `target`；ARM64 与 UI-only 跳过汇编。详见[探针说明](../resource/caret-hook-origin.md)。
 
@@ -465,14 +465,14 @@ CI 从官方源准备 librime；按矩阵设置 MSVC、Rust target 和 libclang�
 本地完成 Release 构建后也可打包：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Target x86_64-pc-windows-msvc -Version v0.1.0
+cargo xtask package --target x86_64-pc-windows-msvc --version v0.1.0
 ```
 
 ZIP 输出到 `target/packages/`。包内包含主程序、UI、匹配架构的运行库、共享方案与词典、示例生成的默认 TOML、文档和 `LICENSE.txt`。打包会检查 EXE/DLL 架构，不携带本地配置、用户词库、日志、PDB 或构建中间文件。
 
 第三方声明位于 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) 和 `licenses/`，
 包括锁定的 Cargo 依赖、librime 及其合入组件、方案词典与 OpenCC 数据的许可正文。
-打包前运行 `scripts/check-licenses.ps1`，依赖或共享数据更新后需复核并刷新许可清单；
+打包前自动运行许可检查，也可单独执行 `cargo xtask check-licenses`；依赖或共享数据更新后需复核并刷新许可清单；
 更新方法见声明文件。构建工具链还需安装 `rust-docs`，用于随包提供该版本标准库的版权声明。
 
 ## 配置热重载

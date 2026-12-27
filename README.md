@@ -8,15 +8,15 @@ rime.toy 的 Rust 重构版本，仅面向 Windows，使用 Rime 输入法引擎
 
 ## 构建运行
 
-仅支持 Windows。需要 Rust MSVC、Visual Studio C++ 工具链和 Windows SDK、libclang，以及 7-Zip 24 或更新版。x86/x64 host 构建还需要 MSVC x64/x86 的 MASM 工具。
+仅支持 Windows。需要 Rust MSVC、Visual Studio C++ 工具链和 Windows SDK、libclang、Windows `curl.exe`，以及 7-Zip 24 或更新版。x86/x64 host 构建还需要 MSVC x64/x86 的 MASM 工具。
 
 在 PowerShell 中运行：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release
+cargo xtask build --release
 ```
 
-脚本按 Rust host 架构下载并校验官方 librime 1.19.0，生成：
+任务按 Rust host 架构下载并校验官方 librime 1.19.0，生成：
 
 ```text
 target/<target>/release/
@@ -24,20 +24,23 @@ target/<target>/release/
 ├── rime.toy.ui.exe       # UI，由主程序自动启动
 ├── rime.dll
 ├── shared/              # 引擎方案与词典
+├── backend/             # Lua/WASM 示例
 ├── rime.toy.toml         # host 配置
 └── rime.toy.ui.toml      # UI 配置
 ```
 
-主程序与 UI 必须成套使用。脚本仅在配置缺失时复制示例，不覆盖已有设置或根目录运行 EXE。
+主程序与 UI 必须成套使用。任务仅在配置缺失时复制示例，不覆盖已有设置或根目录运行 EXE。
+构建、测试、打包和辅助命令见 [Rust 任务入口](docs/build-validation.md#rust-任务入口)；
+原 `scripts/*.ps1` 保留作兼容入口。
 
 指定架构或运行测试：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target i686-pc-windows-msvc
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1
+cargo xtask build --release --target i686-pc-windows-msvc
+cargo xtask test
 ```
 
-`-Target` 支持 `i686-pc-windows-msvc`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`，需安装对应 Rust target 和 MSVC 工具。x86/x64 已完成构建测试，ARM64 尚未完成项目验证。依赖准备、交叉编译及 UI 单独构建见[构建指南](docs/guide.md#构建验证)。
+`--target` 支持 `i686-pc-windows-msvc`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`，需安装对应 Rust target 和 MSVC 工具。x86/x64 已完成构建测试，ARM64 尚未完成项目验证。依赖准备、交叉编译及 UI 单独构建见[构建指南](docs/guide.md#构建验证)。
 
 ## 配置使用
 

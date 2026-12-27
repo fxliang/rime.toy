@@ -7,11 +7,14 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 
 | Crate | Version | Upstream license expression |
 | --- | --- | --- |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
+| arbitrary | 1.5.0 | MIT OR Apache-2.0 |
 | autocfg | 1.5.2 | Apache-2.0 OR MIT |
 | bindgen | 0.69.5 | BSD-3-Clause |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| block-buffer | 0.10.4 | MIT OR Apache-2.0 |
 | bstr | 1.14.0 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | bytes | 1.12.2 | MIT |
@@ -19,12 +22,20 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | cexpr | 0.6.0 | Apache-2.0/MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | clang-sys | 1.9.1 | Apache-2.0 |
+| cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 |
+| crypto-common | 0.1.7 | MIT OR Apache-2.0 |
+| derive_arbitrary | 1.5.0 | MIT OR Apache-2.0 |
+| digest | 0.10.7 | MIT OR Apache-2.0 |
 | either | 1.19.0 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
 | erased-serde | 0.4.12 | MIT OR Apache-2.0 |
 | errno | 0.3.15 | MIT OR Apache-2.0 |
 | find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 |
 | foldhash | 0.1.5 | Zlib |
+| generic-array | 0.14.7 | MIT |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
 | hashbrown | 0.17.2 | MIT OR Apache-2.0 |
@@ -46,6 +57,7 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | luajit-src | 210.6.6+707c12b | MIT |
 | memchr | 2.8.4 | Unlicense OR MIT |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
 | mlua | 0.11.6 | MIT |
 | mlua-sys | 0.10.0 | MIT |
 | nom | 7.1.3 | MIT |
@@ -77,8 +89,10 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | shlex | 1.3.0 | MIT OR Apache-2.0 |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
+| simd-adler32 | 0.3.10 | MIT |
 | smallvec | 1.16.7 | MIT OR Apache-2.0 |
 | spin | 0.9.9 | MIT |
 | string-interner | 0.19.0 | MIT/Apache-2.0 |
@@ -89,8 +103,10 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | toml_edit | 0.22.27 | MIT OR Apache-2.0 |
 | toml_write | 0.1.2 | MIT OR Apache-2.0 |
 | typeid | 1.0.3 | MIT OR Apache-2.0 |
+| typenum | 1.20.1 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 |
+| version_check | 0.9.5 | MIT/Apache-2.0 |
 | wasm-encoder | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wasmi | 2.0.6 | MIT/Apache-2.0 |
 | wasmi_collections | 2.0.6 | MIT/Apache-2.0 |
@@ -132,4 +148,6 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | windows_x86_64_gnullvm | 0.52.6 | MIT OR Apache-2.0 |
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 |
 | winnow | 0.7.15 | MIT |
+| zip | 2.6.1 | MIT |
 | zmij | 1.0.23 | MIT |
+| zopfli | 0.8.4 | Apache-2.0 |

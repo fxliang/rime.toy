@@ -41,12 +41,12 @@ theme = "system"
 CI 在 x86/x64/ARM64 构建中生成并打包示例，x86/x64 运行真实模块集成测试；
 协议测试另验证独立 UI 进程启动、重载和带候选切换。
 
-单独构建：`scripts/build-wasm.ps1 -Release`。
-测试：`scripts/test-wasm.ps1 -Target x86_64-pc-windows-msvc`。
+单独构建：`cargo xtask build-wasm --release`。
+测试：`cargo xtask test-wasm --target x86_64-pc-windows-msvc`。
 终端用户只需 EXE 和插件包，无需安装 Rust 或 WASM target。
-host 默认仅启用 `librime`；构建脚本的 UI 默认使用 `--no-default-features --features lua-ui`，
-同时包含 WASM 和 Lua。完整 host/UI 回归需给 `scripts/test.ps1` 传 `--features lua-ui`。
-CI 的 `tests/build_boundaries.ps1` 校验 host 不引入 Wasmi/SDK/绑定生成器，
+host 默认仅启用 `librime`；构建任务的 UI 默认使用 `--no-default-features --features lua-ui`，
+同时包含 WASM 和 Lua。完整 host/UI 回归需给 `cargo xtask test` 传 `--features lua-ui`。
+CI 的 `cargo xtask check` 校验 host 不引入 Wasmi/SDK/绑定生成器，
 UI 不引入 librime。WASM 的系统门槛来自 HWND Direct2D renderer，当前为 Windows 10 1507。
 
 ## ABI v1

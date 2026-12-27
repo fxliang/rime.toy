@@ -13,8 +13,8 @@ probes exactly, including entry points, callback offsets, data layout and the
 x86 base-address patch. Assembly offset assertions and a full-image hash check
 guard this ABI. There is no reconstructed C/Rust implementation in the build.
 
-With the `librime` feature on x86/x64, `build.rs` runs
-`scripts/build-caret-probes.ps1`. The script finds the installed MSVC x64/x86
+With the `librime` feature on x86/x64, `build.rs` calls the Rust
+`rime-toy-build-support` crate. It finds the installed MSVC x64/x86
 toolset using `vswhere -all` (or `VCToolsInstallDir`), assembles with `ml.exe` /
 `ml64.exe`, links internal relative references, and extracts `.text`. It rejects
 PE imports, base relocations, wrong architectures, lengths and SHA-256 values.
@@ -28,8 +28,10 @@ host needs both MASM assemblers from the MSVC x64/x86 tools, since both probes a
 embedded. For a standalone byte check:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-caret-probes.ps1 -Output target/caret-probes-check
+cargo xtask build-caret-probes --output target/caret-probes-check
 ```
+
+The original `scripts/build-caret-probes.ps1` remains available for comparison.
 
 `use_caret_hook` remains opt-in. On the asynchronous caret worker, after external
 Win32/MSAA/UIA fail, the host identifies the target architecture, copies the

@@ -7,7 +7,7 @@ description = "Experimental Rust Rime input method with a pluggable UI renderer"
 license = "GPL-3.0-only"
 
 [workspace]
-members = ["crates/ui-wasm-sdk", "examples/wasm-backends/horizontal", "examples/wasm-backends/vertical"]
+members = ["crates/build-support", "crates/ui-wasm-sdk", "examples/wasm-backends/horizontal", "examples/wasm-backends/vertical", "xtask"]
 default-members = ["."]
 resolver = "3"
 
@@ -41,6 +41,7 @@ toml = "0.8"
 rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk", optional = true }
 
 [build-dependencies]
+rime-toy-build-support = { path = "crates/build-support" }
 windows-bindgen = { version = "0.101", optional = true }
 windows-rdl = { version = "0.101", optional = true }
 
