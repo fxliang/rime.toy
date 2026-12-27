@@ -659,6 +659,16 @@ mod tests {
         });
         backend.update(&model).unwrap();
         assert!(backend.render_presentation().is_some());
+        assert_eq!(backend.scene.background.alpha, 0);
+        assert!(backend.scene.nodes.iter().any(|node| matches!(
+            node,
+            SceneNode::FillRect { rect, color, .. }
+                if color.alpha == 168
+                    && rect.x == 0.0
+                    && rect.y == 0.0
+                    && rect.width == backend.scene.size.width
+                    && rect.height == backend.scene.size.height
+        )));
         assert_eq!(
             backend
                 .pointer(

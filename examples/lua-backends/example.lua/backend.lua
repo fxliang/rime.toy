@@ -52,27 +52,14 @@ function render(model, context)
     local hilite_padding_y = 3
     local candidate_spacing = 4
     local y = margin_top
-    local shadow_node
     local panel_node = {
         kind = "fill",
-        rect = rect(6, 2, width - 12, 1),
+        rect = rect(0, 0, width, 1),
         color = 0xffffff,
-        alpha = 225,
+        -- The swap chain is transparent; this is only the translucent panel.
+        alpha = 168,
         radius = 8,
     }
-    if has_candidates then
-        shadow_node = {
-            kind = "shadow",
-            rect = rect(6, 2, width - 12, 1),
-            color = 0x000000,
-            alpha = 72,
-            blur = 12,
-            offset_x = 0,
-            offset_y = 4,
-            radius = 8,
-        }
-        table.insert(nodes, shadow_node)
-    end
     table.insert(nodes, panel_node)
     if model.preedit ~= "" then
         local preedit_height = math.max(1, model.preedit_height or context.font_point * 1.35)
@@ -142,10 +129,7 @@ function render(model, context)
         end
     end
 
-    if shadow_node then
-        shadow_node.rect = rect(6, 2, width - 12, y + margin_bottom - 2)
-    end
-    panel_node.rect = rect(6, 2, width - 12, y + margin_bottom - 2)
+    panel_node.rect = rect(0, 0, width, y + margin_bottom)
 
     return {
         width = width,

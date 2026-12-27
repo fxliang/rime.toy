@@ -15,7 +15,9 @@ use crate::ui::renderers::text::{
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HMODULE, HWND, POINT, RECT};
+use windows::Win32::Foundation::{
+    D2DERR_RECREATE_TARGET, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_PIXEL_FORMAT,
@@ -67,12 +69,13 @@ use windows::Win32::Graphics::Imaging::{
     WICConvertBitmapSource,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, GetCursorPos, HWND_TOPMOST, IsWindowVisible, SW_HIDE,
-    SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SetWindowPos, ShowWindow,
-    WM_NCDESTROY, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HWND_TOPMOST, IsWindowVisible,
+    RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
+    SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_NCDESTROY, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{Error, Interface, PCWSTR, w};
 
@@ -146,7 +149,7 @@ impl DirectCompositionRenderer {
             crate::ui::requirements::Renderer::DirectComposition,
         )
         .map_err(|error| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, error))?;
-        let class: Vec<u16> = "STATIC".encode_utf16().chain(Some(0)).collect();
+        let class = transparent_window_class()?;
         let title: Vec<u16> = "rime.toy candidate panel"
             .encode_utf16()
             .chain(Some(0))
@@ -303,7 +306,14 @@ impl DirectCompositionRenderer {
         let brush = unsafe { self.d2d.CreateSolidColorBrush(&background, None)? };
         unsafe {
             self.d2d.BeginDraw();
-            self.d2d.Clear(Some(&background));
+            if scene.background.alpha == 0 {
+                // Clear(None) is an explicit transparent clear for a
+                // premultiplied composition surface. The Lua/WASM scene may
+                // then draw any shaped panel through its own nodes.
+                self.d2d.Clear(None);
+            } else {
+                self.d2d.Clear(Some(&background));
+            }
         }
         let draw_result = scene
             .nodes
@@ -750,6 +760,34 @@ impl DirectCompositionRenderer {
         };
         create_layout(&self.dwrite, &format, value, flow, bounds)
     }
+}
+
+fn transparent_window_class() -> windows::core::Result<PCWSTR> {
+    let module = unsafe { GetModuleHandleW(None)? };
+    let instance = HINSTANCE(module.0);
+    let class_name = w!("rime.toy.direct-composition.transparent");
+    let class = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        hInstance: instance,
+        lpfnWndProc: Some(transparent_window_proc),
+        lpszClassName: class_name,
+        // No class brush: the HWND has no background of its own. All visible
+        // pixels come from the DirectComposition visual.
+        ..Default::default()
+    };
+    unsafe {
+        RegisterClassExW(&class);
+    }
+    Ok(class_name)
+}
+
+unsafe extern "system" fn transparent_window_proc(
+    hwnd: HWND,
+    message: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    unsafe { DefWindowProcW(hwnd, message, wp, lp) }
 }
 
 fn draw_shadow(
@@ -1422,6 +1460,12 @@ unsafe extern "system" fn window_proc(
     _thread: usize,
 ) -> windows::Win32::Foundation::LRESULT {
     unsafe {
+        if msg == WM_ERASEBKGND {
+            // The HWND has no paint background. DirectComposition owns every
+            // visible pixel; letting the STATIC class erase first can expose a
+            // black rectangle on systems that repaint between commits.
+            return windows::Win32::Foundation::LRESULT(1);
+        }
         if let Some(result) = super::input::handle_message(hwnd, msg, wp, lp) {
             return result;
         }
