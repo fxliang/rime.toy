@@ -1,0 +1,18 @@
+id = "example.lua"
+name = "Lua Example"
+version = "0.1.0"
+abi_version = 1
+runtime = "lua"
+module = "backend.lua"
+
+[[settings]]
+key = "font_point"
+title = "Font size"
+reload = "live"
+kind = { type = "number", default = 14.0, min = 6.0, max = 72.0, step = 1.0 }
+
+[[settings]]
+key = "renderer"
+title = "Renderer"
+reload = "restart_ui"
+kind = { type = "enum", default = "hwnd_direct2d", values = ["hwnd_direct2d", "direct_composition"] }

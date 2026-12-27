@@ -9,16 +9,21 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | --- | --- | --- |
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
+| autocfg | 1.5.2 | Apache-2.0 OR MIT |
 | bindgen | 0.69.5 | BSD-3-Clause |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
+| bstr | 1.14.0 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | bytes | 1.12.2 | MIT |
+| cc | 1.16.0 | MIT OR Apache-2.0 |
 | cexpr | 0.6.0 | Apache-2.0/MIT |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | clang-sys | 1.9.1 | Apache-2.0 |
 | either | 1.19.0 | MIT OR Apache-2.0 |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
+| erased-serde | 0.4.12 | MIT OR Apache-2.0 |
 | errno | 0.3.15 | MIT OR Apache-2.0 |
+| find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 |
 | foldhash | 0.1.5 | Zlib |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
@@ -35,29 +40,46 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | libm | 0.2.16 | MIT |
 | librime-sys | 0.5.0 | BSD-3-Clause |
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
+| lua-src | 550.0.0 | MIT |
+| luajit-src | 210.6.6+707c12b | MIT |
 | memchr | 2.8.4 | Unlicense OR MIT |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 |
+| mlua | 0.11.6 | MIT |
+| mlua-sys | 0.10.0 | MIT |
 | nom | 7.1.3 | MIT |
+| num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
+| ordered-float | 2.10.1 | MIT |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
+| pkg-config | 0.3.34 | MIT OR Apache-2.0 |
 | prettyplease | 0.2.37 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | prost | 0.14.6 | Apache-2.0 |
 | prost-derive | 0.14.6 | Apache-2.0 |
 | prost-types | 0.14.6 | Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
+| redox_syscall | 0.5.18 | MIT |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | rustc-hash | 1.1.0 | Apache-2.0/MIT |
+| rustc-hash | 2.1.5 | Apache-2.0 OR MIT |
 | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| rustversion | 1.0.23 | MIT OR Apache-2.0 |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 |
 | semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
+| serde-value | 0.7.0 | MIT |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.230 | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | serde_spanned | 0.6.9 | MIT OR Apache-2.0 |
 | shlex | 1.3.0 | MIT OR Apache-2.0 |
+| shlex | 2.0.1 | MIT OR Apache-2.0 |
+| smallvec | 1.16.7 | MIT OR Apache-2.0 |
 | spin | 0.9.9 | MIT |
 | string-interner | 0.19.0 | MIT/Apache-2.0 |
 | syn | 2.0.119 | MIT OR Apache-2.0 |
@@ -66,6 +88,7 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | toml_datetime | 0.6.11 | MIT OR Apache-2.0 |
 | toml_edit | 0.22.27 | MIT OR Apache-2.0 |
 | toml_write | 0.1.2 | MIT OR Apache-2.0 |
+| typeid | 1.0.3 | MIT OR Apache-2.0 |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 |
 | wasm-encoder | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -78,6 +101,7 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | wast | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wat | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | which | 4.4.2 | MIT |
+| which | 8.0.7 | MIT |
 | windows | 0.101.0 | MIT OR Apache-2.0 |
 | windows-bindgen | 0.101.0 | MIT OR Apache-2.0 |
 | windows-collections | 0.101.0 | MIT OR Apache-2.0 |

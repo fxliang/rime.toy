@@ -14,7 +14,8 @@
 - backend 生成 `RenderScene`、命中区和 `RenderPresentation`；
   UI shell 持有 renderer，负责能力校验、窗口、DPI、绘制和资源生命周期。
   backend 仅通过 services 使用测量、锚点和环境信息，不持有 renderer。
-- 具体 UI 模块、Wasmi、UI SDK 和 XAML 绑定生成器由 `ui-runtime` feature 启用。
+- 具体 UI 模块、Wasmi、UI SDK 和 XAML 绑定生成器由 `ui-runtime` feature 启用；
+  Lua 脚本 backend 由 `lua-ui` feature 启用，构建脚本默认包含它。
   默认 host 不引入这些依赖，UI-only 构建不链接 librime；CI 检查依赖边界。
 - 后端列表类型属于通用控制协议。host 消费 UI 返回的目录，
   插件发现和 renderer 可用性判断均留在 UI 进程。
@@ -34,16 +35,15 @@
 | `abc` | 独立预编辑、候选和中英文提示窗口；按文字测量伸缩、右对齐注释、经典边框与按钮 | 保留控件最小尺寸，超长单项裁切；仅显示中英文模式 AUX |
 | `eleven` | XAML Island、横向换行、强调色短条、亚克力背景及纯色回退 | 仅显示中英文模式 AUX；无内部滚动，旧系统外框使用直角回退 |
 | WASM | EXE 旁 `backend/` 清单发现、统一 Wasmi 适配器、横排/竖排 Rust 示例 | 单候选面板，无图片资源或内部滚动 |
+| Lua | UI 线程内 Lua VM、table ABI、文字测量、矩形/文字/阴影、透明度及指针动作；支持 HWND Direct2D 或 DirectComposition | 受信任本地扩展；真实桌面点选、热重载和跨 DPI 尚未验收 |
 
 eleven 的 XAML 和亚克力按需初始化；画刷失败回退并缓存失败结果，避免逐帧重试。
 Windows 11 可使用 DWM 原生圆角，其他环境使用直角外框；内部高亮圆角独立处理。
 
-WASM 由 guest 管理布局和交互，原生 UI 提供文字测量、场景校验与绘制。
-布局与指针使用独立必需入口，动作和可选场景分离；无变化指针响应不重绘。
-示例缓存布局，高亮和按压不重新测量；竖排宽度按内容收缩，`max_width` 仅作上限。
-模块加载失败保留当前后端，运行失败隐藏插件面板。
-ABI、资源限制与构建方式见 [WASM 后端](wasm-backends.md)。
-Rune 仍仅为探索方向。
+WASM 和 Lua 自行管理布局与交互，原生 UI 提供文字测量、场景校验与绘制。
+接口、资源限制与示例分别见 [WASM 后端](wasm-backends.md)和
+[Lua UI backend](lua-backends.md)。启动配置或插件加载失败回退 legacy；
+重载失败保留当前后端，脚本运行失败后的自动 legacy 恢复尚未完成。
 
 ## 已迁移的兼容功能
 
@@ -81,20 +81,15 @@ Rune 仍仅为探索方向。
 
 ## 验证状态
 
-截至 2026-12-26：
+截至 2026-12-27，以下为 UI 功能验证；构建、测试数量、打包和 CI 边界统一见
+[构建验证](build-validation.md#已验证范围)，真实桌面验收见[桌面清单](desktop-acceptance.md)。
 
 | 验证范围 | 结果与边界 |
 | --- | --- |
-| host 与完整 UI 回归 | host-only 和 x64 完整回归通过，含真实 librime 集成测试 |
-| x86/x64 发布产物 | host/UI Release 构建通过；EXE/DLL 架构和插件内容已校验 |
 | WASM | 两架构真实模块测试通过，覆盖显示、点选、翻页、动态限宽、取消、无变化移动不重绘、重载和坏模块失败保留 |
+| Lua | 实际示例清单解析、settings 校验、候选/编码渲染、空状态隐藏及滚轮动作回归通过；不等于真实窗口点选或资源限制负向测试通过 |
 | IPC 与独立 UI | 两架构传输回归、双向跨位数互通及六个后端的独立 UI 快照/重载/关闭通过，含带候选切换 |
 | 原生绘制 | 隐藏窗口、DirectWrite 度量和离屏像素测试覆盖多个布局及 DPI；不等于真实跨屏或桌面像素验收 |
-| ARM64 | `cargo check --all-targets` 通过，尚未完成链接或运行验收 |
-| 发布材料 | 许可清单、依赖边界、构建脚本及 x64 ZIP 内容与 SHA256 校验通过 |
-
-CI 已配置三架构构建打包、x86/x64 测试及独立协议回归；本次变更的远端执行结果尚未确认。
-构建与复现命令见[构建验证](build-validation.md)。
 
 ## 限制与下一步
 
@@ -109,6 +104,8 @@ CI 已配置三架构构建打包、x86/x64 测试及独立协议回归；本次
   IMM 替身测试不证明 TSF-only IME 兼容，异常终止不保证恢复。
 - 完整虚拟控件 target/session token、内容与位置 revision 拆分、
   动作执行确认/去重以及设置窗口/预览仍为后续工作。
+- 扩充 Lua 脚本回归，覆盖加载失败、budget 耗尽、非法 scene/action、
+  完整点选序列、配置重载和切换失败保留；补齐运行失败后的 legacy 恢复。
 
 ## 源码入口
 
@@ -119,4 +116,5 @@ CI 已配置三架构构建打包、x86/x64 测试及独立协议回归；本次
 | legacy 布局、字段解析和序号 | `src/ui/backends/legacy/{layout,settings,label}.rs` |
 | 原生渲染、文字、定位与捕获 | `src/ui/renderers/` |
 | WASM runtime、SDK 与示例 | `src/ui/wasm.rs`、`crates/ui-wasm-sdk/`、`examples/wasm-backends/` |
+| Lua runtime 与示例 | `src/ui/lua.rs`、`examples/lua-backends/`、`docs/lua-backends.md` |
 | UI 协议与传输 | `proto/ui.proto`、`src/protocol/`、`src/transport/` |

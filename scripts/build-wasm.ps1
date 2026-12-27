@@ -23,7 +23,9 @@ try {
     if ($Output) {
         foreach ($Name in @("horizontal", "vertical")) {
             $Source = Join-Path $Root "target\wasm32-unknown-unknown\$Profile\rime_toy_wasm_$Name.wasm"
-            if (-not (Test-Path $Source -PathType Leaf)) { throw "Missing example: $Source" }
+            if (-not (Test-Path $Source -PathType Leaf)) {
+                throw "Missing WASM example: $Source. -UseExisting requires artifacts for the selected profile ($Profile). Build them with wasm32-unknown-unknown, or use scripts/build.ps1 -SkipWasm for native/Lua builds."
+            }
             $Destination = Join-Path $Output "backend\example.$Name"
             New-Item -ItemType Directory -Force -Path $Destination | Out-Null
             Copy-Item $Source (Join-Path $Destination "ui.wasm") -Force

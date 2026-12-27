@@ -19,6 +19,11 @@ pub enum BackendConfig {
         plugin: super::registry::Plugin,
         settings: serde_json::Value,
     },
+    #[cfg(feature = "lua-ui")]
+    Lua {
+        plugin: super::registry::Plugin,
+        settings: serde_json::Value,
+    },
 }
 
 impl BackendConfig {
@@ -29,6 +34,8 @@ impl BackendConfig {
             Self::Abc(_) => "abc",
             Self::Eleven(_) => "eleven",
             Self::Wasm { .. } => "wasm",
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { .. } => "lua",
         }
     }
 }
@@ -82,6 +89,17 @@ impl LegacyConfig {
 }
 
 impl UiConfig {
+    pub fn load_legacy_backend(path: &Path) -> io::Result<BackendConfig> {
+        if let Ok(config) = Self::load(path)
+            && let Ok(legacy) = config.legacy_config(path)
+        {
+            return Ok(BackendConfig::Legacy(legacy));
+        }
+        Self::default()
+            .legacy_config(path)
+            .map(BackendConfig::Legacy)
+    }
+
     pub fn backend_settings(path: &Path, backend: &str) -> io::Result<serde_json::Value> {
         super::registry::Registry::discover(path)?.check(backend)?;
         let config = Self::load(path)?;
@@ -158,6 +176,18 @@ impl UiConfig {
         } else {
             Self::load(path).map_err(|e| with_path(path, e))?
         };
+        #[cfg(feature = "lua-ui")]
+        if config.backend.starts_with("lua:") {
+            let name = config.backend.as_str();
+            let plugin = super::registry::Registry::discover(path)?.plugin(name)?;
+            let raw = config
+                .backends
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| toml::Value::Table(Default::default()));
+            let settings = plugin.settings(&serde_json::to_value(raw).map_err(invalid)?)?;
+            return Ok(BackendConfig::Lua { plugin, settings });
+        }
         match config.backend.as_str() {
             "legacy" => config.legacy_config(path).map(BackendConfig::Legacy),
             "win10" => {
@@ -206,7 +236,7 @@ impl UiConfig {
             name => Err(with_path(
                 path,
                 invalid(format!(
-                    "unsupported UI backend: {name} (available: legacy, win10, abc, eleven)"
+                    "unsupported UI backend: {name} (available: legacy, win10, abc, eleven, wasm:*, lua:*)"
                 )),
             )),
         }
@@ -590,7 +620,7 @@ mod tests {
         UiConfig::save_backend_selection(path, "abc").unwrap();
         let text = std::fs::read_to_string(path).unwrap();
         assert!(text.contains("backend = \"abc\""));
-        assert!(UiConfig::save_backend_selection(path, "rune").is_err());
+        assert!(UiConfig::save_backend_selection(path, "lua").is_err());
     }
 
     #[test]
@@ -824,7 +854,7 @@ mod tests {
             "font_point='large'",
             "unknown=true",
             "color_scheme='missing'",
-            "backend='rune'",
+            "backend='lua'",
             "font_files=['private.ttf']",
             "[backends.legacy.schema_styles.unused.layout]\nmax_width=50",
             "[backends.legacy.schema_styles.unused.layout]\nunknown=true",
@@ -965,7 +995,7 @@ candidate_spacing = 5
     #[test]
     fn unsupported_fields_backends_and_ranges_report_errors() {
         for text in [
-            "backend = 'rune'",
+            "backend = 'lua'",
             "[backends.legacy.style]\nfont_point = 0",
             "[backends.legacy.style]\nshadow_radius = 5",
             "[backends.legacy.style.layout]\nmin_width = 400\nmax_width = 200",

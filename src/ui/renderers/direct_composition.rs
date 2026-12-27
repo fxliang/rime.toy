@@ -1255,6 +1255,13 @@ impl UiRenderer for DirectCompositionRenderer {
         // so it shares the resize/placement path; unchanged rects skip SetWindowPos.
         self.present_surface(presentation, SurfaceContent::Scene(scene))
     }
+
+    fn hide(&mut self, surface: SurfaceId) -> Result<(), Self::Error> {
+        if surface == SurfaceId::Main {
+            self.set_visible(false)?;
+        }
+        Ok(())
+    }
 }
 
 fn create_d3d_device(

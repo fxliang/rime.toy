@@ -113,11 +113,11 @@ jobs:
 
       - name: Run tests
         if: matrix.run-tests
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --features ui-runtime --all-targets --quiet '--' --test-threads=1
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' --features lua-ui --all-targets --quiet '--' --test-threads=1
 
       - name: Compile ARM64 tests
         if: ${{ !matrix.run-tests }}
-        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --features ui-runtime --all-targets --quiet
+        run: ./scripts/test.ps1 -Target '${{ matrix.target }}' -NoRun --features lua-ui --all-targets --quiet
 
       - name: Test Rust WASM backends
         if: matrix.run-tests

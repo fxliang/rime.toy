@@ -4,7 +4,7 @@
 
 UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交互结果，文字测量、
 场景校验与绘制由原生 UI 提供，见 [WASM 后端](wasm-backends.md)。
-Rune（rune-rs）仍仅为潜在探索方向，尚未确定是否采用。
+受信任本地脚本使用 [Lua 后端](lua-backends.md)，同样由原生 UI 测量和绘制。
 候选 UI 的业务 model/action 通道与 backend 控制通道分离：Host 只发送 backend ID
 和通用控制操作，UI 进程负责 backend 配置、校验、保存和 reload。设置 schema/value
 使用 `google.protobuf.Struct` 传递 backend settings payload，Host 不读取 backend

@@ -21,6 +21,10 @@ Windows API DLL 由操作系统提供。MSVC 静态运行库的使用和分发�
 [Visual Studio 许可与分发条款](https://visualstudio.microsoft.com/license-terms/)；
 这些文件不重新授予 Microsoft 软件许可。
 
+Lua UI 使用 mlua 及内嵌 Lua 5.4；mlua-sys 的上游 workspace 根目录
+[MIT 许可](licenses/mlua/MIT.txt) 单独收录。Lua 源码的许可正文也收录于
+Cargo 依赖的完整声明中。
+
 ## librime and embedded native components
 
 使用官方 [librime 1.19.0 Release](https://github.com/rime/librime/releases/tag/1.19.0)

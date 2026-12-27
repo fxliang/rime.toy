@@ -1,4 +1,5 @@
 [
+  {"repository":"mlua-rs/mlua","ref":"e7fa8d75bb3947648605562694d03c1ce4c82b20","path":"LICENSE","output":"mlua/MIT.txt"},
   {"repository":"bytecodealliance/wasm-tools","ref":"e66235859a6ec0502bf6f9dcc358953eda4cafcc","path":"LICENSE-MIT","output":"wasmparser/MIT.txt"},
   {"repository":"wasmi-labs/wasmi","ref":"73043945031ca07ab283bcad9d0d45c0c01cb4c7","path":"LICENSE-MIT","output":"wasmi/MIT.txt"},
   {"repository":"rime/librime","ref":"1.19.0","path":"LICENSE","output":"native/librime.txt"},

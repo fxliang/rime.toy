@@ -26,6 +26,12 @@ impl<B: UiBackend> UiController<B> {
         &mut self.backend
     }
 
+    pub fn replace_backend(&mut self, backend: B) {
+        self.backend = backend;
+        self.dirty = true;
+        self.local_repaint = false;
+    }
+
     pub fn render_scene(&self) -> Option<super::render::RenderScene> {
         self.backend.render_scene()
     }

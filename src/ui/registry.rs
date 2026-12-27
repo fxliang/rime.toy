@@ -37,6 +37,8 @@ pub struct Manifest {
     pub version: String,
     pub abi_version: u32,
     pub module: String,
+    #[serde(default = "default_runtime")]
+    pub runtime: String,
     #[serde(default)]
     pub settings: Vec<SettingsField>,
 }
@@ -49,7 +51,7 @@ pub struct Plugin {
 
 impl Plugin {
     pub fn id(&self) -> String {
-        format!("wasm:{}", self.manifest.id)
+        format!("{}:{}", self.manifest.runtime, self.manifest.id)
     }
 
     pub fn schema(&self) -> SettingsSchema {
@@ -63,12 +65,12 @@ impl Plugin {
     pub fn settings(&self, value: &serde_json::Value) -> io::Result<serde_json::Value> {
         let table = value
             .as_object()
-            .ok_or_else(|| invalid("WASM settings must be a table"))?;
+            .ok_or_else(|| invalid("backend settings must be a table"))?;
         if table
             .keys()
             .any(|key| !self.manifest.settings.iter().any(|f| &f.key == key))
         {
-            return Err(invalid("unknown WASM backend setting"));
+            return Err(invalid("unknown backend setting"));
         }
         let mut result = serde_json::Map::new();
         for field in &self.manifest.settings {
@@ -93,7 +95,7 @@ impl Plugin {
                     .is_some_and(|v| values.iter().any(|item| item == v)),
             };
             if !valid {
-                return Err(invalid(format!("invalid WASM setting: {}", field.key)));
+                return Err(invalid(format!("invalid backend setting: {}", field.key)));
             }
             result.insert(field.key.clone(), value);
         }
@@ -125,7 +127,7 @@ impl Registry {
             if entry.path().is_dir() {
                 paths.push(entry.path());
                 if paths.len() > 32 {
-                    return Err(invalid("too many WASM backend directories (maximum 32)"));
+                    return Err(invalid("too many backend directories (maximum 32)"));
                 }
             }
         }
@@ -140,17 +142,24 @@ impl Registry {
                         previous.error = Some("duplicate WASM backend ID".into());
                         continue;
                     }
-                    let error = super::requirements::check_renderer(
-                        super::requirements::Renderer::HwndDirect2D,
-                    )
-                    .err();
+                    let error = if plugin.manifest.runtime == "lua" && !cfg!(feature = "lua-ui") {
+                        Some("Lua backend requires the lua-ui feature".into())
+                    } else {
+                        super::requirements::check_renderer(
+                            super::requirements::Renderer::HwndDirect2D,
+                        )
+                        .err()
+                    };
+                    let available = error.is_none();
                     result.entries.push(BackendEntry {
                         id,
                         name: plugin.manifest.name.clone(),
-                        available: error.is_none(),
+                        available,
                         error,
                     });
-                    result.plugins.push(plugin);
+                    if available {
+                        result.plugins.push(plugin);
+                    }
                 }
                 Err(error) => result.entries.push(BackendEntry {
                     id: format!("invalid:{}", result.entries.len()),
@@ -175,7 +184,7 @@ impl Registry {
             .iter()
             .find(|plugin| plugin.id() == id)
             .cloned()
-            .ok_or_else(|| invalid(format!("WASM backend not found: {id}")))
+            .ok_or_else(|| invalid(format!("backend plugin not found: {id}")))
     }
 
     pub fn check(&self, id: &str) -> io::Result<()> {
@@ -215,7 +224,7 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
         || manifest.name.chars().any(char::is_control)
         || manifest.version.is_empty()
         || manifest.version.len() > 64
-        || manifest.abi_version != rime_toy_ui_sdk::ABI_VERSION
+        || !matches!(manifest.runtime.as_str(), "wasm" | "lua")
     {
         return Err(invalid("invalid backend identity or unsupported WASM ABI"));
     }
@@ -228,9 +237,17 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
     let module = directory.join(&manifest.module).canonicalize()?;
     if !module.starts_with(&directory)
         || !module.is_file()
-        || fs::metadata(&module)?.len() > 4 * 1024 * 1024
+        || fs::metadata(&module)?.len()
+            > if manifest.runtime == "lua" {
+                1024 * 1024
+            } else {
+                4 * 1024 * 1024
+            }
     {
-        return Err(invalid("invalid or oversized WASM module path"));
+        return Err(invalid("invalid or oversized backend module path"));
+    }
+    if manifest.runtime == "wasm" && manifest.abi_version != rime_toy_ui_sdk::ABI_VERSION {
+        return Err(invalid("unsupported WASM ABI"));
     }
     let mut keys = BTreeSet::new();
     if manifest.settings.len() > 64 {
@@ -266,6 +283,10 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
     let plugin = Plugin { manifest, module };
     plugin.settings(&serde_json::json!({}))?;
     Ok(plugin)
+}
+
+fn default_runtime() -> String {
+    "wasm".into()
 }
 
 fn invalid(error: impl std::fmt::Display) -> io::Error {

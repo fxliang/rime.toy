@@ -2,6 +2,9 @@
 # legacy 表示继承旧 WeaselUI 的配置和呈现语义，不表示已弃用。
 backend = "legacy"
 
+# Lua 示例：backend = "lua:example.lua"，默认构建和发布包已内嵌 Lua runtime。
+# 插件位于 backend/example.lua/，可从托盘后端菜单选择；见 docs/lua-backends.md。
+
 # WASM 示例：backend = "wasm:example.horizontal" 或 "wasm:example.vertical"。
 # 插件位于 EXE 旁 backend/，托盘可刷新列表。配置和开发接口见 docs/wasm-backends.md。
 # [backends."wasm:example.horizontal"]

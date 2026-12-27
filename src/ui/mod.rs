@@ -5,6 +5,8 @@ pub mod backends;
 #[cfg(feature = "ui-runtime")]
 pub mod config;
 mod controller;
+#[cfg(feature = "lua-ui")]
+pub mod lua;
 #[cfg(feature = "ui-runtime")]
 pub mod registry;
 pub mod render;

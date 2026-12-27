@@ -29,8 +29,7 @@ required-features = ["ui-runtime"]
 default = ["librime"]
 librime = ["dep:librime-sys"]
 ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl"]
-# Inactive placeholder for exploration; no Rune adapter or adoption plan is defined.
-rune-ui = []
+lua-ui = ["ui-runtime", "dep:mlua"]
 
 [dependencies]
 bytes = "1"
@@ -53,6 +52,7 @@ windows-reference = "0.101"
 windows-time = "0.101"
 librime-sys = { version = "0.5", optional = true }
 wasmi = { version = "2.0.6", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
+mlua = { version = "0.11.6", optional = true, default-features = false, features = ["lua54", "vendored", "serialize"] }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",

@@ -43,15 +43,101 @@ pub(super) enum Backend {
         renderer: Rc<RefCell<HwndDirect2DRenderer>>,
         scale: f32,
     },
+    #[cfg(feature = "lua-ui")]
+    Lua {
+        view: crate::ui::lua::LuaBackend,
+        renderer: LuaRenderer,
+        scale: f32,
+    },
+}
+
+#[cfg(feature = "lua-ui")]
+pub(super) enum LuaRenderer {
+    Hwnd(Rc<RefCell<HwndDirect2DRenderer>>),
+    Composition(Rc<RefCell<DirectCompositionRenderer>>),
+}
+
+#[cfg(feature = "lua-ui")]
+impl LuaRenderer {
+    fn environment(
+        &self,
+        input_position: crate::protocol::model::Rect,
+    ) -> Result<(f32, f32, f32), windows::core::Error> {
+        match self {
+            Self::Hwnd(renderer) => {
+                let (dpi, work) = renderer.borrow().environment(input_position)?;
+                Ok((
+                    dpi,
+                    (work.right - work.left) as f32,
+                    (work.bottom - work.top) as f32,
+                ))
+            }
+            Self::Composition(renderer) => {
+                let work = renderer.borrow().work_area();
+                let scale = renderer.borrow().scale();
+                Ok((scale, work.width, work.height))
+            }
+        }
+    }
+
+    fn window_origin(&self) -> (i32, i32) {
+        match self {
+            Self::Hwnd(renderer) => {
+                let (x, y) = renderer.borrow().window_origin();
+                (x, y)
+            }
+            Self::Composition(renderer) => {
+                let (x, y) = renderer.borrow().window_origin();
+                (x as i32, y as i32)
+            }
+        }
+    }
+
+    fn sync(
+        &self,
+        surfaces: Vec<RenderSurface>,
+        repaint: bool,
+    ) -> Result<(), windows::core::Error> {
+        match self {
+            Self::Hwnd(renderer) => sync_surfaces(&mut *renderer.borrow_mut(), surfaces, repaint),
+            Self::Composition(renderer) => {
+                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, repaint)
+            }
+        }
+    }
+
+    fn hide_all(&self) {
+        for id in SurfaceId::ALL {
+            match self {
+                Self::Hwnd(renderer) => renderer.borrow_mut().hide_surface(id),
+                Self::Composition(renderer) => {
+                    let _ = renderer.borrow_mut().hide(id);
+                }
+            }
+        }
+    }
 }
 
 impl Backend {
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::create(UiConfig::load_backend(path, false)?)
+        let requested = UiConfig::load_backend(path, false);
+        match requested {
+            Ok(config) => match Self::create(config) {
+                Ok(backend) => Ok(backend),
+                Err(error) => {
+                    crate::startup::event(format_args!("UI BACKEND FALLBACK error={error}"));
+                    Self::create(UiConfig::load_legacy_backend(path)?)
+                }
+            },
+            Err(error) => {
+                crate::startup::event(format_args!("UI BACKEND FALLBACK config_error={error}"));
+                Self::create(UiConfig::load_legacy_backend(path)?)
+            }
+        }
     }
 
     fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
-        if !matches!(&config, BackendConfig::Wasm { .. }) {
+        if !matches!(config.name(), "wasm" | "lua") {
             crate::ui::requirements::check(config.name())?;
         }
         let thread = unsafe { GetCurrentThreadId() };
@@ -73,6 +159,51 @@ impl Backend {
                 let mut view = crate::ui::wasm::WasmBackend::new(plugin, settings, measure)?;
                 view.dark = crate::ui::theme::apps_use_dark_mode();
                 Ok(Self::Wasm {
+                    view,
+                    renderer,
+                    scale: 1.0,
+                })
+            }
+            #[cfg(feature = "lua-ui")]
+            BackendConfig::Lua { plugin, settings } => {
+                let renderer = if settings.get("renderer").and_then(serde_json::Value::as_str)
+                    == Some("direct_composition")
+                {
+                    LuaRenderer::Composition(Rc::new(RefCell::new(
+                        DirectCompositionRenderer::new()?
+                    )))
+                } else {
+                    LuaRenderer::Hwnd(Rc::new(RefCell::new(HwndDirect2DRenderer::new(
+                        "Microsoft YaHei UI",
+                        14.0,
+                        thread,
+                        WM_THEME,
+                        WM_REPAINT,
+                    )?)))
+                };
+                let measure: crate::ui::lua::MeasureFn = match &renderer {
+                    LuaRenderer::Hwnd(renderer) => {
+                        let renderer = Rc::downgrade(renderer);
+                        Rc::new(move |request: &crate::ui::render::TextMeasure| {
+                            let renderer = renderer.upgrade().ok_or("Lua renderer unavailable")?;
+                            let renderer =
+                                renderer.try_borrow().map_err(|_| "Lua renderer is busy")?;
+                            UiRenderer::measure_text(&*renderer, request).map_err(|e| e.to_string())
+                        })
+                    }
+                    LuaRenderer::Composition(renderer) => {
+                        let renderer = Rc::downgrade(renderer);
+                        Rc::new(move |request: &crate::ui::render::TextMeasure| {
+                            let renderer = renderer.upgrade().ok_or("Lua renderer unavailable")?;
+                            let renderer =
+                                renderer.try_borrow().map_err(|_| "Lua renderer is busy")?;
+                            UiRenderer::measure_text(&*renderer, request).map_err(|e| e.to_string())
+                        })
+                    }
+                };
+                let mut view = crate::ui::lua::LuaBackend::new(plugin, settings, measure)?;
+                view.dark = crate::ui::theme::apps_use_dark_mode();
+                Ok(Self::Lua {
                     view,
                     renderer,
                     scale: 1.0,
@@ -133,7 +264,7 @@ impl Backend {
         model: Option<&UiModel>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let config = UiConfig::load_backend(path, true)?;
-        if !matches!(&config, BackendConfig::Wasm { .. }) {
+        if !matches!(config.name(), "wasm" | "lua") {
             crate::ui::requirements::check(config.name())?;
         }
         match (&mut *self, config) {
@@ -205,7 +336,9 @@ impl Backend {
                     Ok(Vec::new())
                 }
                 "get_settings_schema" => {
-                    let schema = if request.backend.starts_with("wasm:") {
+                    let schema = if request.backend.starts_with("wasm:")
+                        || request.backend.starts_with("lua:")
+                    {
                         crate::ui::registry::Registry::discover(path)?
                             .plugin(&request.backend)?
                             .schema()
@@ -288,18 +421,28 @@ impl Backend {
                 view.dark = dark;
                 changed
             }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => {
+                let changed = view.dark != dark;
+                view.dark = dark;
+                changed
+            }
         }
     }
     pub fn capture_target(&self, x: i32, y: i32) -> Option<Rect> {
         match self {
             Self::Legacy { view, .. } => view.capture_target(x, y),
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => None,
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { .. } => None,
         }
     }
     pub fn presentation_id(&self) -> u64 {
         match self {
             Self::Legacy { view, .. } => view.presentation_id(),
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => 0,
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { .. } => 0,
         }
     }
     pub fn window_origin(&self) -> (f32, f32) {
@@ -312,6 +455,11 @@ impl Backend {
                 let (x, y) = renderer.borrow().window_origin();
                 (x as f32, y as f32)
             }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { renderer, .. } => {
+                let (x, y) = renderer.window_origin();
+                (x as f32, y as f32)
+            }
         }
     }
     pub fn capture_to_clipboard(&self, rect: Rect) -> windows::core::Result<()> {
@@ -320,6 +468,8 @@ impl Backend {
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => {
                 Err(windows::core::Error::from_hresult(E_NOTIMPL))
             }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { .. } => Err(windows::core::Error::from_hresult(E_NOTIMPL)),
         }
     }
 }
@@ -364,6 +514,8 @@ impl UiBackend for Backend {
             Self::Abc { view, .. } => view.name(),
             Self::Eleven { view, .. } => view.name(),
             Self::Wasm { view, .. } => view.name(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.name(),
         }
     }
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
@@ -390,6 +542,23 @@ impl UiBackend for Backend {
                 }
                 let surfaces = view.render_surfaces();
                 sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)
+            }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua {
+                view,
+                renderer,
+                scale,
+            } => {
+                let (dpi_scale, work_width, work_height) =
+                    renderer.environment(model.input_position.unwrap_or_default())?;
+                *scale = dpi_scale;
+                view.environment(work_width / dpi_scale, work_height / dpi_scale, view.dark);
+                if let Err(error) = view.update(model) {
+                    renderer.hide_all();
+                    return Err(wasm_error(error));
+                }
+                let surfaces = view.render_surfaces();
+                renderer.sync(surfaces, false)
             }
             Self::Eleven { view, renderer } => {
                 view.update(model)?;
@@ -424,6 +593,11 @@ impl UiBackend for Backend {
                 let surfaces = view.render_surfaces();
                 sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)
             }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, renderer, .. } => {
+                let surfaces = view.render_surfaces();
+                renderer.sync(surfaces, true)
+            }
             Self::Eleven { view, renderer } => {
                 view.repaint()?;
                 let surfaces = view.render_surfaces();
@@ -456,6 +630,8 @@ impl UiBackend for Backend {
             Self::Abc { view, .. } => view.navigation_map(),
             Self::Eleven { view, .. } => view.navigation_map(),
             Self::Wasm { view, .. } => view.navigation_map(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.navigation_map(),
         }
     }
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
@@ -477,6 +653,22 @@ impl UiBackend for Backend {
                     }
                 }
             }
+            #[cfg(feature = "lua-ui")]
+            Self::Lua {
+                view,
+                renderer,
+                scale,
+            } => {
+                let origin = renderer.window_origin();
+                match view.pointer(event, origin, *scale) {
+                    Ok(action) => action,
+                    Err(error) => {
+                        crate::startup::event(format_args!("LUA POINTER ERROR {error}"));
+                        renderer.hide_all();
+                        None
+                    }
+                }
+            }
             Self::Legacy { view, .. } => view.handle_pointer(event),
             Self::Win10 { view, .. } => view.handle_pointer(event),
             Self::Abc { view, .. } => view.handle_pointer(event),
@@ -490,6 +682,8 @@ impl UiBackend for Backend {
             Self::Abc { view, .. } => view.take_repaint_request(),
             Self::Eleven { view, .. } => view.take_repaint_request(),
             Self::Wasm { view, .. } => view.take_repaint_request(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.take_repaint_request(),
         }
     }
     fn render_scene(&self) -> Option<RenderScene> {
@@ -498,6 +692,8 @@ impl UiBackend for Backend {
             Self::Win10 { view, .. } => Some(view.render_scene()),
             Self::Eleven { view, .. } => UiBackend::render_scene(view),
             Self::Wasm { view, .. } => view.render_scene(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.render_scene(),
             Self::Abc { .. } => self.render_surfaces().into_iter().next().map(|s| s.scene),
         }
     }
@@ -507,6 +703,8 @@ impl UiBackend for Backend {
             Self::Win10 { view, .. } => view.render_presentation(),
             Self::Eleven { view, .. } => view.render_presentation(),
             Self::Wasm { view, .. } => view.render_presentation(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.render_presentation(),
             Self::Abc { .. } => self
                 .render_surfaces()
                 .into_iter()
@@ -521,6 +719,8 @@ impl UiBackend for Backend {
             Self::Abc { view, .. } => view.render_surfaces(),
             Self::Eleven { view, .. } => view.render_surfaces(),
             Self::Wasm { view, .. } => view.render_surfaces(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.render_surfaces(),
         }
     }
 }

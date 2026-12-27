@@ -1,5 +1,13 @@
 [
   {
+    "repository": "mlua-rs/mlua",
+    "ref": "e7fa8d75bb3947648605562694d03c1ce4c82b20",
+    "path": "LICENSE",
+    "output": "mlua/MIT.txt",
+    "commit": "e7fa8d75bb3947648605562694d03c1ce4c82b20",
+    "url": "https://github.com/mlua-rs/mlua/blob/e7fa8d75bb3947648605562694d03c1ce4c82b20/LICENSE"
+  },
+  {
     "repository": "rime/librime",
     "ref": "1.19.0",
     "path": "LICENSE",

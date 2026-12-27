@@ -141,6 +141,7 @@ def main():
             if metadata.get("license-file"):
                 filenames.add(f"{identity}/{metadata['license-file']}")
             root_licenses = {
+                ("mlua-sys", "0.10.0"): ("e7fa8d75bb3947648605562694d03c1ce4c82b20", "mlua/MIT.txt"),
                 **{(name, "2.0.6"): ("73043945031ca07ab283bcad9d0d45c0c01cb4c7", "wasmi/MIT.txt")
                    for name in ("wasmi", "wasmi_core", "wasmi_ir", "wasmi_collections")},
                 ("wasmparser", "0.228.0"): ("e66235859a6ec0502bf6f9dcc358953eda4cafcc", "wasmparser/MIT.txt"),
