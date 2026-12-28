@@ -1,83 +1,168 @@
-use rime_toy_ui_sdk::*;
+use rime_toy_ui_sdk::{PointerKind, graphics as g, input_method::*};
 use std::cell::RefCell;
 
-thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State::default());
+fn color(rgb: u32) -> g::Color {
+    g::Color {
+        red: (rgb >> 16) as u8,
+        green: (rgb >> 8) as u8,
+        blue: rgb as u8,
+        alpha: 255,
+    }
+}
+fn measure(text: &str, font: &g::FontSpec) -> Result<g::TextMetrics, String> {
+    rime_toy_ui_sdk::services::measure_layout(g::TextLayoutRequest {
+        text: text.into(),
+        font: font.clone(),
+        ..Default::default()
+    })
+}
+fn text(
+    rect: g::Rect,
+    value: &str,
+    font: &g::FontSpec,
+    rgb: u32,
+    caret: Option<u32>,
+) -> g::SceneNode {
+    g::SceneNode::Text {
+        rect,
+        text: value.into(),
+        font: font.clone(),
+        color: color(rgb),
+        flow: Default::default(),
+        line_spacing: None,
+        caret: caret.map(|position| g::TextCaret {
+            position,
+            color: color(rgb),
+        }),
+    }
+}
+fn string<'a>(value: &'a rime_toy_ui_sdk::__serde_json::Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+fn number(value: &rime_toy_ui_sdk::__serde_json::Value, key: &str) -> u64 {
+    value[key].as_u64().unwrap_or(0)
 }
 
+#[derive(Clone)]
+struct Hit {
+    rect: g::Rect,
+    action: Action,
+}
 #[derive(Default)]
 struct State {
     key: Option<Request>,
     revision: u64,
     highlighted: u32,
     vertical: bool,
-    base: Frame,
-    frame: Frame,
+    base: g::SceneOutput,
+    graphics: g::SceneOutput,
+    hits: Vec<Hit>,
     pressed: Option<Action>,
 }
-
+thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 impl State {
-    fn decorate(&self) -> Frame {
-        let mut frame = self.base.clone();
+    fn decorate(&self) -> g::SceneOutput {
+        let mut graphics = self.base.clone();
+        let Some(surface) = graphics.surfaces.first_mut() else {
+            return graphics;
+        };
         let key = self.key.as_ref().unwrap();
         let theme = key.settings["theme"].as_str().unwrap_or("system");
         let dark = theme == "dark" || (theme == "system" && key.dark);
-        for hit in &self.base.hits {
+        // Keep decoration inside the same clip as the text.
+        let g::SceneNode::Clip { children, .. } = &mut surface.scene.nodes[0] else {
+            unreachable!()
+        };
+        for hit in &self.hits {
             let pressed = self.pressed == Some(hit.action);
             if pressed || hit.action == Action::Select(self.highlighted) {
-                frame.nodes.insert(
+                children.insert(
                     0,
-                    Node::Rect {
+                    g::SceneNode::FillRect {
                         rect: hit.rect,
-                        color: if pressed {
+                        color: color(if pressed {
                             0x7098b8
                         } else if dark {
                             0x245878
                         } else {
                             0xc0dff4
-                        },
-                        radius: if self.vertical { 0.0 } else { 4.0 },
+                        }),
+                        corner_radius: if self.vertical { 0.0 } else { 4.0 },
                     },
                 );
             }
         }
-        frame
+        graphics
     }
+}
 
-    fn pointer(&mut self, request: PointerRequest) -> PointerResponse {
-        let before = self.pressed;
-        let mut action = None;
-        if self.key.is_none() {
-            return PointerResponse::default();
+pub fn render_scene(request: Request, vertical: bool) -> Result<g::SceneOutput, String> {
+    let mut key = request.clone();
+    key.model["revision"] = 0.into();
+    key.model["context"]["highlighted"] = 0.into();
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let changed = state.vertical != vertical || state.key.as_ref() != Some(&key);
+        if changed {
+            let (graphics, hits) = layout(&request, vertical)?;
+            state.base = graphics;
+            state.hits = hits;
+            state.key = Some(key);
+            state.vertical = vertical;
         }
-        if request.revision != self.revision {
-            self.pressed = None;
+        let revision = number(&request.model, "revision");
+        if changed || state.revision != revision {
+            state.pressed = None;
+        }
+        state.revision = revision;
+        state.highlighted = number(&request.model["context"], "highlighted") as u32;
+        state.graphics = state.decorate();
+        Ok(state.graphics.clone())
+    })
+}
+
+pub fn pointer_scene(request: PointerRequest) -> Result<PointerResponse, String> {
+    if request.surface != g::SurfaceId::Main {
+        return Ok(PointerResponse::default());
+    }
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let before = state.pressed;
+        let event = request.event;
+        let mut action = None;
+        if state.key.is_none() {
+            return Ok(PointerResponse::default());
+        }
+        if event.revision != state.revision {
+            state.pressed = None;
         } else {
-            let hit = self
-                .base
+            let hit = state
                 .hits
                 .iter()
-                .find(|hit| hit.rect.contains(request.x, request.y))
+                .find(|hit| {
+                    let r = hit.rect;
+                    event.x >= r.x
+                        && event.y >= r.y
+                        && event.x < r.x + r.width
+                        && event.y < r.y + r.height
+                })
                 .map(|hit| hit.action);
-            match request.kind {
-                PointerKind::Press => self.pressed = hit,
+            match event.kind {
+                PointerKind::Press => state.pressed = hit,
                 PointerKind::Release => {
-                    action = self.pressed.take().filter(|pressed| Some(*pressed) == hit);
+                    action = state.pressed.take().filter(|pressed| Some(*pressed) == hit)
                 }
                 PointerKind::Click => action = hit,
-                PointerKind::Cancel | PointerKind::Leave => self.pressed = None,
-                PointerKind::Move => {
-                    if self.pressed != hit {
-                        self.pressed = None;
-                    }
-                }
+                PointerKind::Cancel | PointerKind::Leave => state.pressed = None,
+                PointerKind::Move if state.pressed != hit => state.pressed = None,
                 PointerKind::Wheel(delta) if hit.is_some() && delta != 0 => {
+                    let c = &request.context.model["context"];
                     let down = delta < 0;
-                    let model = &self.key.as_ref().unwrap().model;
                     if if down {
-                        model.total_pages == 0 || model.page + 1 < model.total_pages
+                        number(c, "total_pages") == 0
+                            || number(c, "page") + 1 < number(c, "total_pages")
                     } else {
-                        model.page > 0
+                        number(c, "page") > 0
                     } {
                         action = Some(Action::Page(down));
                     }
@@ -85,156 +170,189 @@ impl State {
                 _ => {}
             }
         }
-        let frame = if before != self.pressed {
-            let frame = self.decorate();
-            if frame != self.frame {
-                self.frame = frame.clone();
-                Some(frame)
+        let graphics = if before != state.pressed {
+            let output = state.decorate();
+            if output != state.graphics {
+                state.graphics = output.clone();
+                Some(output)
             } else {
                 None
             }
         } else {
             None
         };
-        PointerResponse { frame, action }
-    }
-}
-
-pub fn render(request: Request, vertical: bool) -> Result<Frame, String> {
-    let mut key = request.clone();
-    key.model.revision = 0;
-    key.model.highlighted = 0;
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let layout_changed = state.vertical != vertical || state.key.as_ref() != Some(&key);
-        if layout_changed {
-            state.base = layout(&request, vertical)?;
-            state.key = Some(key);
-            state.vertical = vertical;
-        }
-        if layout_changed || state.revision != request.model.revision {
-            state.pressed = None;
-        }
-        state.revision = request.model.revision;
-        state.highlighted = request.model.highlighted;
-        state.frame = state.decorate();
-        Ok(state.frame.clone())
+        Ok(PointerResponse { graphics, action })
     })
 }
 
-pub fn pointer(request: PointerRequest) -> Result<PointerResponse, String> {
-    Ok(STATE.with(|state| state.borrow_mut().pointer(request)))
-}
-
-fn layout(request: &Request, vertical: bool) -> Result<Frame, String> {
-    let mut frame = Frame::default();
-    if request.model.disabled
-        || (request.model.preedit.is_empty()
-            && request.model.auxiliary.is_empty()
-            && request.model.candidates.is_empty())
+fn layout(request: &Request, vertical: bool) -> Result<(g::SceneOutput, Vec<Hit>), String> {
+    let c = &request.model["context"];
+    let preedit = string(&c["preedit"], "value");
+    let auxiliary = string(&c["auxiliary"], "value");
+    let candidates = c["candidates"].as_array().ok_or("missing candidate list")?;
+    if request.model["status"]["disabled"]
+        .as_bool()
+        .unwrap_or(false)
+        || (preedit.is_empty() && auxiliary.is_empty() && candidates.is_empty())
     {
-        return Ok(frame);
+        return Ok((g::SceneOutput::default(), Vec::new()));
     }
-    let style = TextStyle {
-        font_face: request.settings["font_face"]
+    let font = g::FontSpec {
+        family: request.settings["font_face"]
             .as_str()
             .unwrap_or("Microsoft YaHei UI")
             .into(),
-        font_point: request.settings["font_point"].as_f64().unwrap_or(14.0) as f32,
+        point_size: request.settings["font_point"].as_f64().unwrap_or(14.0) as f32,
+        ..Default::default()
     };
     let limit = (request.settings["max_width"].as_f64().unwrap_or(800.0) as f32)
         .min(request.max_width)
         .max(1.0);
     let theme = request.settings["theme"].as_str().unwrap_or("system");
     let dark = theme == "dark" || (theme == "system" && request.dark);
-    frame.background = if dark { 0x202020 } else { 0xf4f4f4 };
-    let text_color = if dark { 0xffffff } else { 0x202020 };
-    let row = (measure("中文Ag", &style)?.height + 12.0).max(24.0);
-    let mut x = 0.0f32;
-    let mut y = 0.0f32;
-    for text in [&request.model.preedit, &request.model.auxiliary] {
-        if !text.is_empty() {
-            let width = (measure(text, &style)?.width + 16.0).min(limit);
-            frame.width = frame.width.max(width);
-            frame.nodes.push(Node::Text {
-                rect: Rect {
+    let ink = if dark { 0xffffff } else { 0x202020 };
+    let row = (measure("中文Ag", &font)?.height + 12.0).max(24.0);
+    let (mut width, mut height, mut x, mut y) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut nodes = Vec::new();
+    for (index, value) in [preedit, auxiliary].iter().enumerate() {
+        if !value.is_empty() {
+            let w = (measure(value, &font)?.width + 16.0).min(limit);
+            width = width.max(w);
+            let caret = if index == 0 {
+                c["preedit"]["cursor"].as_u64().map(|offset| {
+                    value
+                        .char_indices()
+                        .take_while(|(i, _)| *i < offset as usize)
+                        .map(|(_, ch)| ch.len_utf16() as u32)
+                        .sum()
+                })
+            } else {
+                None
+            };
+            nodes.push(text(
+                g::Rect {
                     x: 8.0,
                     y,
-                    width: (width - 16.0).max(0.0),
+                    width: (w - 16.0).max(0.0),
                     height: row,
                 },
-                text: text.clone(),
-                style: style.clone(),
-                color: text_color,
-            });
+                value,
+                &font,
+                ink,
+                caret,
+            ));
             y += row;
         }
     }
     let mut cells = Vec::new();
-    for (index, candidate) in request.model.candidates.iter().enumerate() {
-        let label = if candidate.label.is_empty() {
-            (index + 1).to_string()
+    for (i, candidate) in candidates.iter().enumerate() {
+        let label = string(candidate, "label");
+        let label = if label.is_empty() {
+            (i + 1).to_string()
         } else {
-            candidate.label.clone()
+            label.into()
         };
-        let text = if candidate.comment.is_empty() {
-            format!("{label} {}", candidate.text)
+        let comment = string(candidate, "comment");
+        let value = if comment.is_empty() {
+            format!("{label} {}", string(candidate, "text"))
         } else {
-            format!("{label} {}  {}", candidate.text, candidate.comment)
+            format!("{label} {}  {comment}", string(candidate, "text"))
         };
-        cells.push((text, Action::Select(index as u32)));
+        cells.push((value, Action::Select(i as u32)));
     }
     if !cells.is_empty() {
-        if request.model.page > 0 {
+        if number(c, "page") > 0 {
             cells.push(("‹".into(), Action::Page(false)));
         }
-        if request.model.total_pages == 0 || request.model.page + 1 < request.model.total_pages {
+        if number(c, "total_pages") == 0 || number(c, "page") + 1 < number(c, "total_pages") {
             cells.push(("›".into(), Action::Page(true)));
         }
     }
     let cells = cells
         .into_iter()
-        .map(|(text, action)| {
-            let width = (measure(&text, &style)?.width + 20.0).max(40.0).min(limit);
-            Ok((text, action, width))
+        .map(|(value, action)| {
+            let w = (measure(&value, &font)?.width + 20.0).max(40.0).min(limit);
+            Ok((value, action, w))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let column_width = cells
-        .iter()
-        .fold(frame.width, |width, cell| width.max(cell.2));
-    for (text, action, width) in cells {
-        if !vertical && x > 0.0 && x + width > limit {
+    let column_width = cells.iter().fold(width, |w, cell| w.max(cell.2));
+    let mut hits = Vec::new();
+    for (value, action, w) in cells {
+        if !vertical && x > 0.0 && x + w > limit {
             x = 0.0;
             y += row;
         }
-        let rect = Rect {
-            x,
-            y,
-            width: if vertical { column_width } else { width },
-            height: row,
-        };
         if y + row > request.max_height {
             break;
         }
-        frame.nodes.push(Node::Text {
-            rect: Rect {
-                x: rect.x + 8.0,
-                width: (rect.width - 16.0).max(0.0),
-                ..rect
+        let bounds = g::Rect {
+            x,
+            y,
+            width: if vertical { column_width } else { w },
+            height: row,
+        };
+        nodes.push(text(
+            g::Rect {
+                x: x + 8.0,
+                width: (bounds.width - 16.0).max(0.0),
+                ..bounds
             },
-            text,
-            style: style.clone(),
-            color: text_color,
+            &value,
+            &font,
+            ink,
+            None,
+        ));
+        hits.push(Hit {
+            rect: bounds,
+            action,
         });
-        frame.hits.push(Hit { rect, action });
-        frame.width = frame.width.max(rect.x + rect.width);
-        frame.height = frame.height.max(y + row);
+        width = width.max(x + bounds.width);
+        height = height.max(y + row);
         if vertical {
             y += row;
         } else {
-            x += width;
+            x += w;
         }
     }
-    frame.height = frame.height.max(y).min(request.max_height);
-    Ok(frame)
+    height = height.max(y).min(request.max_height);
+    let bounds = g::Rect {
+        width,
+        height,
+        ..Default::default()
+    };
+    Ok((
+        g::SceneOutput {
+            surfaces: vec![g::RenderSurface {
+                id: g::SurfaceId::Main,
+                scene: g::RenderScene {
+                    size: g::Size { width, height },
+                    background: color(if dark { 0x202020 } else { 0xf4f4f4 }),
+                    nodes: vec![g::SceneNode::Clip {
+                        rect: bounds,
+                        children: nodes,
+                    }],
+                    hit_regions: hits
+                        .iter()
+                        .enumerate()
+                        .map(|(index, hit)| g::HitRegion {
+                            id: index.to_string(),
+                            rect: hit.rect,
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                presentation: g::RenderPresentation {
+                    size: (width, height),
+                    input_position: request.environment.anchor,
+                    scale: Some(request.environment.scale),
+                    panel_position: rime_toy_ui_sdk::__serde_json::from_value(
+                        request.model["panel_position"].clone(),
+                    )
+                    .map_err(|e| e.to_string())?,
+                    ..Default::default()
+                },
+            }],
+        },
+        hits,
+    ))
 }

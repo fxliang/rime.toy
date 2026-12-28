@@ -624,6 +624,7 @@ dependencies = [
  "prost",
  "prost-types",
  "rime-toy-build-support",
+ "rime-toy-ui-graphics",
  "rime-toy-ui-sdk",
  "serde",
  "serde_json",
@@ -649,9 +650,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rime-toy-ui-graphics"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "rime-toy-ui-sdk"
 version = "0.1.0"
 dependencies = [
+ "rime-toy-ui-graphics",
  "serde",
  "serde_json",
 ]

@@ -1,7 +1,7 @@
 id = "example.lua"
 name = "Lua Example"
 version = "0.1.0"
-abi_version = 1
+abi_version = 2
 runtime = "lua"
 module = "backend.lua"
 

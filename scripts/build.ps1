@@ -39,12 +39,14 @@ try {
     } else {
         & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release:$Release -UseExisting:$UseExistingWasm -Output $Output
     }
-    $LuaBackend = Join-Path $Root "examples\lua-backends\example.lua"
-    if (Test-Path $LuaBackend) {
-        $LuaDestination = Join-Path $Output "backend\example.lua"
-        New-Item -ItemType Directory -Force -Path $LuaDestination | Out-Null
-        foreach ($File in @("backend.toml", "backend.lua")) {
-            Copy-Item (Join-Path $LuaBackend $File) (Join-Path $LuaDestination $File) -Force
+    foreach ($LuaPackage in @("example.lua", "abc.lua")) {
+        $LuaBackend = Join-Path $Root "examples\lua-backends\$LuaPackage"
+        if (Test-Path $LuaBackend) {
+            $LuaDestination = Join-Path $Output "backend\$LuaPackage"
+            New-Item -ItemType Directory -Force -Path $LuaDestination | Out-Null
+            foreach ($File in @("backend.toml", "backend.lua")) {
+                Copy-Item (Join-Path $LuaBackend $File) (Join-Path $LuaDestination $File) -Force
+            }
         }
     }
     $ObsoleteRuneBackend = Join-Path $Output "backend\example.rune"

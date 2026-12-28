@@ -30,15 +30,6 @@ impl Default for FontFace {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum StatusIcon {
-    Chinese,
-    Ascii,
-    Full,
-    Half,
-    Reload,
-}
-
 /// Preserve the exact line limit used by DirectWrite during measurement.
 /// The longest painted line can be shorter than that limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

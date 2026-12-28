@@ -12,7 +12,7 @@ UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交
 后端列表的 `BackendEntry` 属于通用控制协议；host 仅消费 UI 返回的列表，
 不扫描清单、不判断 renderer 可用性。具体 UI 模块由 `ui-runtime` feature 启用，
 默认 host 构建不包含 Wasmi、UI SDK 或 XAML 绑定生成依赖。
-最低系统版本由 renderer 声明并在创建前检查，WASM 使用 HWND Direct2D 的门槛。
+最低系统版本由 renderer 声明并在创建前检查，Lua/WASM 按所选 renderer 检查门槛。
 
 TSF、多客户端输入、服务化和未来双向异步扩展统一见
 [首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
@@ -124,18 +124,22 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
 | `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
 | `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | 原生及 WASM backend 装配、切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
+| `src/candidate/backend.rs` | 原生、Lua/WASM backend 装配、切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
 | `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
 | `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
 | `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
-| `src/ui/render.rs` | 平台无关 `RenderScene`、`UiRenderer` 和 renderer 能力描述 | HWND、D2D、DirectWrite、窗口消息 |
-| `src/ui/backends/legacy/` | WeaselUI 兼容 view 的布局直接产出 RenderScene；`services.rs` 只代理测量、锚点和窗口辅助 | Rime API、文本注入、renderer 呈现 |
+| `src/ui/render.rs` | 公共图形契约的重新导出入口 | HWND、D2D、DirectWrite、窗口消息 |
+| `crates/ui-graphics/` | 原生/Lua/WASM 共用 scene、文字布局、surface、能力、图形/平台服务契约和校验；`render.rs` 重新导出 | 输入法 model/action、Windows、Lua/Wasmi |
+| `src/ui/lua.rs`、`src/ui/wasm.rs` | 有界脚本执行、通用消息传输、文字测量等图形服务；调用数据对 runtime 不透明 | UiModel、候选/预编辑定义、动作语义及显示策略 |
+| `src/ui/backends/lua/`、`src/ui/backends/wasm.rs` | 输入法 model/action 与脚本 backend 协议适配、业务校验；脚本拥有具体布局 | renderer 所有权、引擎调用 |
+| `src/ui/environment.rs`、`src/candidate/environment.rs` | UI shell 平台窗口环境、工作区与 DPI 查询，独立于 renderer services | Rime context、候选数据、样式 |
+| `src/ui/backends/legacy/` | WeaselUI 兼容布局直接产出 RenderScene；`services.rs` 提供精确测量、锚点和平台查询 | Rime API、文本注入、renderer 呈现与显隐 |
 | `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
 | `src/ui/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
 | `src/ui/backends/eleven/` | Windows 11 风格横向换行、强调色短条、翻页及中英文模式提示；生成单 Main scene，只持有测量/环境服务代理 | renderer/HWND 所有权、Rime API |
 | `src/ui/requirements.rs` | 各 backend 的最低 Windows 版本声明、真实系统版本查询、切换前校验与控制面 requirements | backend 样式、引擎 |
-| `src/ui/registry.rs`、`src/ui/wasm.rs` | 插件清单发现、设置校验、受限 Wasmi 实例及原生场景转换 | 引擎、文件/网络 guest imports、guest 直接绘制 |
-| `crates/ui-wasm-sdk/` | 可独立编译的 ABI v1 数据类型及 Rust guest 导出宏 | Windows、WASI、主程序 crate |
+| `src/ui/registry.rs` | 插件清单发现、设置 schema 与值校验 | 引擎、执行插件 |
+| `crates/ui-wasm-sdk/` | 通用图形类型和消息导出宏；`input_method` 模块单独定义输入法 backend 协议 | Windows、WASI、主程序 crate |
 | `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
 | `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
 | `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
@@ -158,17 +162,44 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - backend 拥有样式、布局、场景、呈现意图和命中区域；UI shell
   (`src/candidate/backend.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
   `RenderScene::validate` 与逐 `SurfaceId` 的 `UiRenderer::present` / `hide`。
-  legacy / win10 使用 `Main` 单 surface，abc 使用 `Preedit` / `Candidates` /
-  `ModeIndicator` 多 surface；backend 不拥有 renderer、HWND 或图形资源。
+   legacy / win10 使用 `Main` 单 surface，abc 为预编辑/候选/模式提示分配 backend-local
+   数字 surface ID；这些角色只定义在 abc backend 中，不进入 renderer 契约。
+   backend 不拥有 renderer、HWND 或图形资源。
   `HwndDirect2DRenderer` 为每个 surface 持有独立 HWND、D2D render target 和窗口矩形；
   backend 计算多窗口原点时通过 `RenderPresentation.explicit_origin` 传入物理像素，
-  renderer 仍负责 DPI、呈现与显隐。
-  legacy layout 直接产出 `RenderScene` 与命中信息，不保留旧绘制缓存；scene capability
+   renderer 仍负责 DPI、呈现与显隐。
+   自定义后端也可使用不带业务含义的 `SurfaceId::Custom(u16)`；
+   Lua 的多 surface table 映射同一通用契约。HWND Direct2D 与 DirectComposition
+   均支持独立窗口及显式原点；移除 custom surface 时释放对应窗口资源。
+   UI shell 的独立平台服务提供 `WindowEnvironment`（屏幕参考矩形、工作区和 scale），
+   不经 `UiRenderer` / `RendererServices` 查询。backend 从输入 model 选择参考矩形，
+   决定布局与翻转；renderer 不接收或解释输入法 context。
+   原生输入队列保留来源 surface，shell 使用其实际窗口原点转换局部 DIP 坐标，
+   并把 surface ID 随 leave/cancel 等事件传到后端；host IPC 不增加样式或窗口信息。
+   完整脚本/WASM 场景使用同一 `SceneOutput`，由 shell 同步整个窗口集合；
+   pointer 输出可以改变 geometry、scale、origin 和窗口集合，不能降格为仅绘图。
+    插件使用 ABI 2，接口及使用例见[公共图形契约](graphics-contract.md)。
+   legacy layout 直接产出 `RenderScene` 与命中信息，不保留旧绘制缓存；scene capability
   由 shell renderer 声明并用于边界校验。legacy 的精确 DirectWrite 测量作为布局 service
-  扩展保留，以免通用 `TextMeasure` 丢失方向、行距、ink/caret 等语义。
+   扩展保留以提供 ink/caret 等精确布局数据；通用测量统一为 `TextLayoutRequest`。
   具体 renderer 位于共享 `src/ui/renderers/`：`DirectCompositionRenderer`
   (DirectComposition + Direct2D) 与 `HwndDirect2DRenderer` (D2D HWND target)，命名按
-  渲染技术而非后端风格。
+   渲染技术而非后端风格。
+   自定义后端通过通用 `RendererServices` 查询能力和测量文字；其 weak adapter
+   复用 `UiRenderer`，不延长 renderer 生命周期，也不提供呈现方法。
+   Lua 和 WASM 测量装配复用该 adapter；Lua 的 `renderer` table 仅暴露只读图形服务。
+   `lua.rs` / `wasm.rs` runtime 接收不透明 JSON/序列化载荷，不定义预编辑、候选或翻页动作。
+   `backends/lua` 和 `backends/wasm` 将 `UiModel` 适配为输入法 backend 请求，
+    并校验返回的业务动作；WASM SDK 的 `graphics` 重新导出公共图形类型，
+    `scene` 提供泛型 `PointerInput` / `PointerOutput`，
+    `input_method` 定义完整 model/settings 请求及业务 `Action`。
+   Lua 脚本仍可获取输入上下文；这是 backend 的数据通道，与 renderer 能力通道分离。
+   legacy 的状态图标角色、方案图标路径及内置图标回退映射也位于 backend。
+   DirectComposition 接收 `IconResource` 资源注册表，按不透明键解码和缓存图像，
+   不识别 `status:Ascii` 等业务资源名，也不依赖 `SchemaIcons` 或 `StatusIcon`。
+   裁剪、文字对齐、caret 和抗锯齿复用 scene/presentation 契约；
+   ABC 的边框、行号、翻页控件与模式提示全部留在 backend。
+   renderer 不解释候选、模式等业务意图，Lua adapter 不决定样式或补做业务布局。
   `eleven` 使用 `XamlIslandRenderer`：通过 `DesktopWindowXamlSource` 托管
   WinRT XAML 视觉树，由系统维护 DirectComposition 合成树。UI 入口以 MTA 引导，
   持有 COM 生命周期并等待专用 STA 消息线程退出；
@@ -189,19 +220,13 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
   manifest 同时声明 PMv2/PMv1。可选 caret probe 的新版 API 动态解析，缺失时回退普通定位。
   以上是兼容目标，旧版 Windows 实机尚待验收；切换前校验版本，失败通过
   control response 返回 host，由托盘显示原因。
-`RenderScene::validate` 在 renderer 边界校验尺寸、文字、几何、命中区和能力声明；
-backend 不得把 renderer 不支持的 image/shadow 等节点静默降级。迁移顺序是先统一
-基础矩形、线条、文字和命中区域，再补齐阴影、图片、裁剪、文字方向与选区。
-`HwndDirect2DRenderer` 对 shadow 使用多层 alpha 轮廓近似软阴影；image resource key 当前按
-文件路径由 WIC 解码并缓存为 D2D bitmap，target 重建时失效。后续共享资源解析前仍需
-验证 DPI 和兼容像素语义。
-`HwndDirect2DRenderer` 已补齐 scene 裁剪节点的递归 Direct2D 绘制，并通过 `clipping`
-capability 声明支持范围；`DirectCompositionRenderer` 直接绘制
-rectangle/shadow/text/status icon/clip，
-文字方向/折行、字体回退、行距和 caret 均接入 scene。scene 通过 capability 校验后进入
-生产绘制，不支持时在 renderer 边界报错，不由 backend 降级到另一套绘制模型。此前的
-原有离屏等价对照已由 scene 契约测试取代；这不等同于桌面视觉验收或真实窗口
-DPI 切换验收。
+- `SceneOutput::validate` 校验外部窗口集合和总预算，`RenderScene::validate`
+  校验文字、几何、命中区与能力声明，不支持的请求明确报错。
+  图片通过 shell 注册的不透明资源键查找，renderer 按 `IconResource` 解码与缓存，
+  资源 revision 或 target 变化使相应缓存失效。
+  HWND Direct2D 的 shadow 使用多层 alpha 轮廓近似软阴影；
+  两种插件 renderer 支持裁剪、完整字体与文字布局，透明窗口和竖排能力有所不同。
+  scene 契约和隐藏窗口测试不代替真实桌面视觉或跨屏 DPI 验收。
 - Windows runtime 持有宿主、UI 子进程与 Job Object；UI 子进程拥有基座和 view。
 
 `UiModel` 包含 context、status、schema_icons、application、input_position、panel_position 和 revision。宿主合并引擎状态、通用应用身份和平台位置，每次改变递增 revision；UI 基座接收后保留该序号，不重新编号。`panel_position` 为通用面板对齐偏好，不携带 backend 样式；UI 用实际尺寸和鼠标锚点所在屏幕工作区解析固定位置。固定位置停用 sticky 上翻；全屏继续居中，纯图标跟随设置可覆盖固定对齐。当前 IPC 为 UI Protobuf v1；context.commit_preview 是引擎提供的通用提交预览文本，legacy 的 preedit.rs 在本地副本上处理 composition/preview/preview_all，样式及拼接结果不写回引擎或 host model。领域 Text 仍以 UTF-8 byte offsets 表达范围，wire 适配器显式映射并校验 UTF-16 code-unit offsets。

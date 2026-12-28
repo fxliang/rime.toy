@@ -1,7 +1,7 @@
 id = "example.horizontal"
 name = "WASM Horizontal"
 version = "0.1.0"
-abi_version = 1
+abi_version = 2
 module = "ui.wasm"
 
 [[settings]]
@@ -27,3 +27,8 @@ key = "theme"
 title = "Theme"
 reload = "live"
 kind = { type = "enum", default = "system", values = ["system", "light", "dark"] }
+[[settings]]
+key = "renderer"
+title = "Renderer"
+reload = "restart_ui"
+kind = { type = "enum", default = "hwnd_direct2d", values = ["hwnd_direct2d", "direct_composition"] }

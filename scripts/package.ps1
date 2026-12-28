@@ -49,10 +49,12 @@ try {
     }
     # Package known generated examples, not arbitrary files in a running plugin directory.
     & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release -UseExisting -Output $Stage
-    $LuaDestination = Join-Path $Stage "backend\example.lua"
-    New-Item -ItemType Directory -Force -Path $LuaDestination | Out-Null
-    foreach ($File in @("backend.toml", "backend.lua")) {
-        Copy-Item (Join-Path $Root "examples\lua-backends\example.lua\$File") $LuaDestination
+    foreach ($LuaPackage in @("example.lua", "abc.lua")) {
+        $LuaDestination = Join-Path $Stage "backend\$LuaPackage"
+        New-Item -ItemType Directory -Force -Path $LuaDestination | Out-Null
+        foreach ($File in @("backend.toml", "backend.lua")) {
+            Copy-Item (Join-Path $Root "examples\lua-backends\$LuaPackage\$File") $LuaDestination
+        }
     }
     # Rust's standard library has its own bundled dependency notices. Use the
     # actual build toolchain's document, rather than a snapshot of another release.

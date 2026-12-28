@@ -1,8 +1,10 @@
 #[path = "../../common.rs"]
 mod common;
 
-fn render(request: rime_toy_ui_sdk::Request) -> Result<rime_toy_ui_sdk::Frame, String> {
-    common::render(request, true)
+fn render(
+    request: rime_toy_ui_sdk::input_method::Request,
+) -> Result<rime_toy_ui_sdk::graphics::SceneOutput, String> {
+    common::render_scene(request, true)
 }
 
-rime_toy_ui_sdk::export_backend!(render, common::pointer);
+rime_toy_ui_sdk::export_backend!(render, common::pointer_scene);

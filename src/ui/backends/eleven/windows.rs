@@ -6,7 +6,7 @@ use super::{
 use crate::protocol::model::{AuxiliaryKind, Rect, UiModel};
 use crate::ui::render::{
     AntialiasMode, BackgroundMaterial, Color as SceneColor, FontSpec, HitRegion,
-    RenderPresentation, RenderScene, SceneNode, Size, TextAlign, TextMeasure, TextMetrics,
+    RenderPresentation, RenderScene, SceneNode, Size, TextAlign, TextLayoutRequest, TextMetrics,
 };
 use crate::ui::renderers::XamlIslandRenderer;
 use crate::ui::{PointerEvent, UiAction, UiBackend};
@@ -38,7 +38,7 @@ struct IndicatorState {
 
 pub(crate) trait ElevenLayoutServices {
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)>;
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics>;
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics>;
     fn window_origin(&self) -> (i32, i32);
     fn panel_corner_radius(&self) -> f32;
 }
@@ -74,15 +74,13 @@ impl ElevenLayoutServices for ElevenServices {
     }
 
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)> {
-        let renderer = self.renderer()?;
-        let renderer = renderer.borrow();
-        renderer.environment(anchor)
+        crate::ui::environment::legacy_environment(anchor)
     }
 
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics> {
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics> {
         let renderer = self.renderer()?;
         let renderer = renderer.borrow();
-        renderer.measure_text(request)
+        crate::ui::render::UiRenderer::measure_layout(&*renderer, request)
     }
 
     fn window_origin(&self) -> (i32, i32) {
@@ -293,15 +291,17 @@ impl ElevenBackend {
                 } else {
                     candidate.label.clone()
                 };
-                let label_metrics = self.services.measure_text(&TextMeasure {
+                let label_metrics = self.services.measure_text(&TextLayoutRequest {
                     text: label.clone(),
                     font: label_font.clone(),
                     max_width: None,
+                    ..Default::default()
                 })?;
-                let primary_metrics = self.services.measure_text(&TextMeasure {
+                let primary_metrics = self.services.measure_text(&TextLayoutRequest {
                     text: candidate.text.clone(),
                     font: label_font.clone(),
                     max_width: None,
+                    ..Default::default()
                 })?;
                 max_text_height = max_text_height
                     .max(label_metrics.height)
@@ -309,10 +309,11 @@ impl ElevenBackend {
                 let comment_width = if candidate.comment.is_empty() {
                     0.0
                 } else {
-                    let comment_metrics = self.services.measure_text(&TextMeasure {
+                    let comment_metrics = self.services.measure_text(&TextLayoutRequest {
                         text: candidate.comment.clone(),
                         font: label_font.clone(),
                         max_width: None,
+                        ..Default::default()
                     })?;
                     max_text_height = max_text_height.max(comment_metrics.height);
                     comment_metrics.width
@@ -349,6 +350,7 @@ impl ElevenBackend {
                 antialias_mode: AntialiasMode::Default,
                 corner_style: Default::default(),
                 explicit_origin: Some(origin),
+                scale: Some(self.scale),
             });
         } else {
             let font_size_dip = self.settings.font_point * 96.0 / 72.0;
@@ -362,10 +364,11 @@ impl ElevenBackend {
                 self.settings.font_point,
                 TextAlign::Center,
             );
-            let metrics = self.services.measure_text(&TextMeasure {
+            let metrics = self.services.measure_text(&TextLayoutRequest {
                 text: label.into(),
                 font: label_font,
                 max_width: None,
+                ..Default::default()
             })?;
             let label_height = metrics.height.ceil().max(1.0);
             let mut side = (font_size_dip * 1.8 + 10.0).max(label_height + 2.0 + 3.0 + 8.0);
@@ -388,6 +391,7 @@ impl ElevenBackend {
                 antialias_mode: AntialiasMode::Default,
                 corner_style: Default::default(),
                 explicit_origin: Some(origin),
+                scale: Some(self.scale),
             });
         }
         Ok(())
@@ -779,7 +783,7 @@ mod tests {
             ))
         }
 
-        fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics> {
+        fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics> {
             let width = request.text.chars().count() as f32 * request.font.point_size * 0.75;
             Ok(TextMetrics {
                 width,

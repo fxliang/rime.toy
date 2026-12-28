@@ -10,7 +10,7 @@ Push-Location $Root
 try {
     & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release -UseExisting:$UseExistingWasm -Output $Output
     $env:RIME_TEST_WASM_DIR = Join-Path $Output "backend"
-    & cargo.exe test --locked --no-default-features --features ui-runtime --lib --target $Target -- `
+    & cargo.exe test --locked --no-default-features --features lua-ui --lib --target $Target -- `
         --exact candidate::backend::tests::wasm_plugins_switch_render_click_reload_and_reject_faulty_modules `
         --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { throw "WASM backend integration failed: $Target" }

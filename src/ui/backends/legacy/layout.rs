@@ -94,7 +94,7 @@ impl TextRun {
                 .first()
                 .map(|face| face.family.clone())
                 .unwrap_or_else(|| "Segoe UI".into()),
-            point_size: self.size,
+            point_size: self.size * 72.0 / 96.0,
             weight: self
                 .faces
                 .first()
@@ -269,6 +269,7 @@ impl LayoutCanvas {
                 antialias_mode: self.antialias_mode,
                 corner_style: self.corner_style,
                 explicit_origin: None,
+                scale: None,
             },
             candidate_hits: self.candidate_hits,
             page_hits: self.page_hits,

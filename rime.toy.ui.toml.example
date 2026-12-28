@@ -4,6 +4,14 @@ backend = "legacy"
 
 # Lua 示例：backend = "lua:example.lua"，默认构建和发布包已内嵌 Lua runtime。
 # 插件位于 backend/example.lua/，可从托盘后端菜单选择；见 docs/lua-backends.md。
+# ABC Lua 示例：backend = "lua:abc.lua"，独立预编辑/候选窗口的经典 ABC 样式。
+# [backends."lua:abc.lua"]
+# font_face = "SimSun"
+# font_point = 12
+# antialiasing = true
+# show_comment = true
+# highlight_color = "#0000ff"
+# renderer = "hwnd_direct2d"
 
 # WASM 示例：backend = "wasm:example.horizontal" 或 "wasm:example.vertical"。
 # 插件位于 EXE 旁 backend/，托盘可刷新列表。配置和开发接口见 docs/wasm-backends.md。

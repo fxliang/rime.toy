@@ -3,7 +3,7 @@
 //! The backend owns layout, hit testing and scene construction. The UI shell
 //! owns the native DirectComposition renderer and presents the resulting scene.
 
-use crate::protocol::model::{Rect, SchemaIcons, UiModel};
+use crate::protocol::model::{Rect, UiModel};
 use crate::ui::render::{RenderPresentation, RenderScene};
 use crate::ui::renderers::placement;
 use crate::ui::{PointerEvent, UiAction, UiBackend};
@@ -189,11 +189,9 @@ pub trait LegacyLayoutServices {
         1.0
     }
     fn set_input_position(&mut self, rect: Rect);
-    fn set_schema_icons(&mut self, _icons: &SchemaIcons) {}
     fn pointer_position(&self) -> Option<(f32, f32)> {
         None
     }
-    fn set_visible(&mut self, visible: bool) -> Result<(), Self::Error>;
 }
 
 /// Legacy backend layout and interaction. Rendering is owned by the UI shell.
@@ -404,7 +402,7 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             self.composition_key.clear();
             self.scene = None;
             self.presentation = None;
-            return self.host.set_visible(false);
+            return Ok(());
         }
         self.input_position = model.input_position.unwrap_or_default();
         if self.style.ascii_tip_follow_cursor
@@ -418,7 +416,6 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             };
         }
         self.host.set_input_position(self.input_position);
-        self.host.set_schema_icons(&model.schema_icons);
         let work = self.host.work_area();
         let mut style = self.style.clone();
         style.pressed = self
@@ -502,8 +499,8 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
             antialias_mode: style.antialias_mode,
             corner_style: style.corner_style,
             explicit_origin: None,
+            scale: Some(self.host.scale()),
         });
-        self.host.set_visible(true)?;
         self.sticky = sticky;
         self.candidate_hits.clone_from(&candidate_hits);
         self.page_hits.clone_from(&page_hits);
@@ -671,7 +668,6 @@ mod scene_tests {
     #[derive(Default)]
     struct TestServices {
         input_position: Rect,
-        visible: Vec<bool>,
     }
 
     impl LegacyLayoutServices for TestServices {
@@ -701,11 +697,6 @@ mod scene_tests {
 
         fn set_input_position(&mut self, rect: Rect) {
             self.input_position = rect;
-        }
-
-        fn set_visible(&mut self, visible: bool) -> Result<(), Self::Error> {
-            self.visible.push(visible);
-            Ok(())
         }
     }
 

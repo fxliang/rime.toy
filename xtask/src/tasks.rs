@@ -113,14 +113,17 @@ fn copy_wasm(workspace: &Workspace, profile: &str, output: &Path) -> Result<()> 
 }
 
 fn copy_lua(workspace: &Workspace, output: &Path) -> Result<()> {
-    for name in ["backend.toml", "backend.lua"] {
-        copy_file(
-            &workspace
-                .root
-                .join("examples/lua-backends/example.lua")
-                .join(name),
-            &output.join("backend/example.lua").join(name),
-        )?;
+    for package in ["example.lua", "abc.lua"] {
+        for name in ["backend.toml", "backend.lua"] {
+            copy_file(
+                &workspace
+                    .root
+                    .join("examples/lua-backends")
+                    .join(package)
+                    .join(name),
+                &output.join("backend").join(package).join(name),
+            )?;
+        }
     }
     Ok(())
 }
@@ -326,6 +329,28 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn lua_distribution_contains_both_source_packages() {
+        let workspace = Workspace::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".."));
+        let scratch = Scratch::new(&workspace.root.join("target/xtask-tests")).unwrap();
+        copy_lua(&workspace, &scratch.0).unwrap();
+        for package in ["example.lua", "abc.lua"] {
+            for name in ["backend.toml", "backend.lua"] {
+                assert_eq!(
+                    fs::read(
+                        workspace
+                            .root
+                            .join("examples/lua-backends")
+                            .join(package)
+                            .join(name)
+                    )
+                    .unwrap(),
+                    fs::read(scratch.0.join("backend").join(package).join(name)).unwrap()
+                );
+            }
+        }
+    }
 
     #[test]
     fn missing_wasm_profile_does_not_modify_existing_plugins() {

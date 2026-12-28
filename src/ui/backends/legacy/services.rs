@@ -4,8 +4,10 @@ use super::LegacyLayoutServices;
 use super::primitives::{TextFlow, TextMetrics};
 use super::settings::FontFace;
 use crate::protocol::model::{Rect, SchemaIcons};
+use crate::ui::render::IconResource;
 use crate::ui::renderers::DirectCompositionRenderer;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use windows::core::Error;
 
@@ -13,12 +15,14 @@ use windows::core::Error;
 /// but it never presents a scene. The shell owns the shared renderer handle.
 pub struct WindowsLegacyServices {
     renderer: Weak<RefCell<DirectCompositionRenderer>>,
+    anchor: Rect,
 }
 
 impl WindowsLegacyServices {
     pub fn from_renderer(renderer: Rc<RefCell<DirectCompositionRenderer>>) -> Self {
         Self {
             renderer: Rc::downgrade(&renderer),
+            anchor: Rect::default(),
         }
     }
 
@@ -54,8 +58,12 @@ impl LegacyLayoutServices for WindowsLegacyServices {
     }
 
     fn work_area(&self) -> Rect {
-        self.renderer()
-            .map(|renderer| renderer.borrow().work_area())
+        crate::ui::environment::query(Some(self.anchor))
+            .map(|environment| Rect {
+                width: environment.work_area.width / environment.scale,
+                height: environment.work_area.height / environment.scale,
+                ..environment.work_area
+            })
             .unwrap_or(Rect {
                 x: 0.0,
                 y: 0.0,
@@ -71,33 +79,64 @@ impl LegacyLayoutServices for WindowsLegacyServices {
     }
 
     fn scale(&self) -> f32 {
-        self.renderer()
-            .map(|renderer| renderer.borrow().scale())
+        crate::ui::environment::query(Some(self.anchor))
+            .map(|environment| environment.scale)
             .unwrap_or(1.0)
     }
 
     fn set_input_position(&mut self, rect: Rect) {
-        if let Ok(renderer) = self.renderer() {
-            renderer.borrow_mut().set_input_position(rect);
-        }
-    }
-
-    fn set_schema_icons(&mut self, icons: &SchemaIcons) {
-        if let Ok(renderer) = self.renderer() {
-            renderer.borrow_mut().set_schema_icons(icons);
-        }
+        self.anchor = rect;
     }
 
     fn pointer_position(&self) -> Option<(f32, f32)> {
-        self.renderer()
-            .ok()
-            .and_then(|renderer| renderer.borrow().pointer_position())
+        let mut point = windows::Win32::Foundation::POINT::default();
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point).ok()?;
+        }
+        Some((point.x as f32, point.y as f32))
     }
+}
 
-    fn set_visible(&mut self, visible: bool) -> Result<(), Self::Error> {
-        let renderer = self.renderer()?;
-        renderer.borrow_mut().set_visible(visible)
-    }
+pub(crate) fn icon_resources(icons: &SchemaIcons) -> HashMap<String, IconResource> {
+    [
+        (
+            "status:Chinese",
+            icons.chinese.clone(),
+            include_bytes!("../../../../resource/zh.ico").as_slice(),
+        ),
+        (
+            "status:Ascii",
+            icons.ascii.clone(),
+            include_bytes!("../../../../resource/en.ico").as_slice(),
+        ),
+        (
+            "status:Full",
+            icons.full.clone(),
+            include_bytes!("../../../../resource/full.ico").as_slice(),
+        ),
+        (
+            "status:Half",
+            icons.half.clone(),
+            include_bytes!("../../../../resource/half.ico").as_slice(),
+        ),
+        (
+            "status:Reload",
+            None,
+            include_bytes!("../../../../resource/reload.ico").as_slice(),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, path, fallback)| {
+        (
+            key.into(),
+            IconResource {
+                path,
+                fallback,
+                revision: icons.generation,
+            },
+        )
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -106,6 +145,18 @@ mod tests {
     use crate::protocol::model::{Candidate, InputContext, InputStatus, Text};
     use crate::ui::backends::legacy::{CompositionLayout, CompositionStyle};
     use crate::ui::render::{SceneNode, UiRenderer};
+
+    #[test]
+    fn resource_revision_changes_even_when_icon_paths_do_not() {
+        let mut icons = SchemaIcons::default();
+        let before = icon_resources(&icons);
+        icons.generation += 1;
+        assert_ne!(before, icon_resources(&icons));
+        assert_eq!(
+            before["status:Chinese"].path,
+            icon_resources(&icons)["status:Chinese"].path
+        );
+    }
 
     #[test]
     fn native_renderer_presents_legacy_scene_without_frame() -> windows::core::Result<()> {
@@ -123,6 +174,7 @@ mod tests {
         let _apartment = Apartment;
 
         let mut host = DirectCompositionRenderer::new()?;
+        host.configure_icon_resources(icon_resources(&SchemaIcons::default()));
         let mut style = CompositionStyle {
             layout: CompositionLayout::Horizontal,
             ..Default::default()

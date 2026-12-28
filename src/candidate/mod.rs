@@ -1,5 +1,6 @@
 //! Candidate UI process event loop. No engine or text injection.
 mod backend;
+mod environment;
 use crate::startup::{self, measure};
 use crate::transport::named_pipe::PipeViewPort;
 use crate::ui::{PointerEvent, UiAction, UiBackend, UiSession, UiSessionError};
@@ -146,7 +147,11 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
         } else if message.hwnd.is_invalid() && message.message == WM_REPAINT {
             SESSION.with(|session| {
                 if let Some(session) = session.borrow_mut().as_mut() {
-                    session.ui_mut().request_repaint();
+                    if message.wParam.0 == 1 {
+                        session.ui_mut().mark_dirty();
+                    } else {
+                        session.ui_mut().request_repaint();
+                    }
                     if let Err(error) = session.flush_ui() {
                         startup::event(format_args!("UI repaint failed: {error:?}"));
                     }
@@ -273,8 +278,8 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 if let Ok(mut session) = session.try_borrow_mut()
                     && let Some(session) = session.as_mut()
                 {
-                    while let Some(event) = crate::ui::renderers::input::take() {
-                        handle_pointer_event(session, event);
+                    while let Some(input) = crate::ui::renderers::input::take_with_surface() {
+                        handle_pointer_event(session, input);
                     }
                     if let Err(error) = session.flush_ui() {
                         startup::event(format_args!("UI pointer repaint failed: {error:?}"));
@@ -301,13 +306,37 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 DispatchMessageW(&message);
             }
         }
+        SESSION.with(|session| {
+            if let Some(session) = session.borrow_mut().as_mut() {
+                let model = session.ui().model().clone();
+                match session
+                    .ui_mut()
+                    .backend_mut()
+                    .recover_runtime(&config_path, &model)
+                {
+                    Ok(true) => {
+                        CAPTURE_CLICK.with(|click| click.borrow_mut().take());
+                        session.ui_mut().mark_dirty();
+                        if let Err(error) = session.flush_ui() {
+                            startup::event(format_args!("UI fallback refresh failed: {error:?}"));
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => startup::event(format_args!("UI fallback failed: {error}")),
+                }
+            }
+        });
     }
     Ok(())
 }
 
 /// Applies one native pointer event from the candidate window. Capture-on-click
 /// is deferred to its own message so clipboard work never runs in dispatch.
-fn handle_pointer_event(session: &mut Session, event: PointerEvent) {
+fn handle_pointer_event(
+    session: &mut Session,
+    input: crate::ui::renderers::input::SurfacePointerEvent,
+) {
+    let event = input.event;
     if let PointerEvent::LeftPress { x, y } = event
         && !session.ui().needs_refresh()
         && let Some(rect) = session.ui().backend().capture_target(x, y)
@@ -332,7 +361,7 @@ fn handle_pointer_event(session: &mut Session, event: PointerEvent) {
         }
         return;
     }
-    if let Err(error) = session.handle_pointer(event) {
+    if let Err(error) = session.handle_surface_pointer(input.surface, event) {
         startup::event(format_args!("UI pointer failed: {error}"));
     }
     match event {

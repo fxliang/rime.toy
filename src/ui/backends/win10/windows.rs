@@ -3,7 +3,8 @@ use super::{
     enabled,
 };
 use crate::ui::render::{
-    Color as SceneColor, FontSpec, HitRegion, RenderScene, SceneNode, TextMeasure, TextMetrics,
+    Color as SceneColor, FontSpec, HitRegion, RenderScene, SceneNode, TextLayoutRequest,
+    TextMetrics,
 };
 use crate::ui::renderers::HwndDirect2DRenderer;
 use std::cell::RefCell;
@@ -25,7 +26,7 @@ pub struct Win10Backend {
 }
 
 pub(crate) trait Win10LayoutServices {
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics>;
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics>;
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)>;
     fn window_origin(&self) -> (i32, i32);
 }
@@ -54,16 +55,14 @@ impl Win10Services {
 }
 
 impl Win10LayoutServices for Win10Services {
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics> {
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics> {
         let renderer = self.renderer()?;
         let renderer = renderer.borrow();
-        renderer.measure_text(request)
+        renderer.measure_layout(request)
     }
 
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, RECT)> {
-        let renderer = self.renderer()?;
-        let renderer = renderer.borrow();
-        renderer.environment(anchor)
+        crate::ui::environment::legacy_environment(anchor)
     }
 
     fn window_origin(&self) -> (i32, i32) {
@@ -112,7 +111,7 @@ impl Win10Backend {
     }
 
     fn measure(&self, value: &str, small: bool) -> windows::core::Result<f32> {
-        let metrics = self.services.measure_text(&TextMeasure {
+        let metrics = self.services.measure_text(&TextLayoutRequest {
             text: value.into(),
             font: FontSpec {
                 family: self.settings.font_face.clone(),
@@ -124,6 +123,7 @@ impl Win10Backend {
                 ..Default::default()
             },
             max_width: None,
+            ..Default::default()
         })?;
         Ok(metrics.width)
     }
@@ -413,6 +413,7 @@ impl UiBackend for Win10Backend {
             antialias_mode: Default::default(),
             corner_style: Default::default(),
             explicit_origin: None,
+            scale: Some(self.scale),
         });
         self.visible = true;
         Ok(())
@@ -662,6 +663,14 @@ mod tests {
         let presentation = UiBackend::render_presentation(view).unwrap();
         {
             let mut renderer = session.ui_mut().backend_mut().renderer.borrow_mut();
+            renderer.configure_icon_resources(std::collections::HashMap::from([(
+                image_path.clone(),
+                crate::ui::render::IconResource {
+                    path: Some(image_path.clone().into()),
+                    fallback: &[],
+                    revision: 0,
+                },
+            )]));
             scene.validate(renderer.capabilities()).unwrap();
             UiRenderer::present(&mut *renderer, SurfaceId::Main, &scene, presentation)?;
             assert!(renderer.has_image(&image_path));

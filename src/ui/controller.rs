@@ -95,8 +95,10 @@ impl<B: UiBackend> UiController<B> {
     /// Request a repaint of the current scene without invalidating model
     /// layout or window placement.
     pub fn request_repaint(&mut self) {
+        if !self.dirty {
+            self.local_repaint = true;
+        }
         self.dirty = true;
-        self.local_repaint = true;
     }
 
     /// Local hover/press decoration leaves the presented content identity valid.
@@ -120,6 +122,14 @@ impl<B: UiBackend> UiController<B> {
     }
 
     pub fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
+        self.handle_surface_pointer(super::render::SurfaceId::Main, event)
+    }
+
+    pub fn handle_surface_pointer(
+        &mut self,
+        surface: super::render::SurfaceId,
+        event: PointerEvent,
+    ) -> Option<UiAction> {
         // Old hit regions may refer to a different page or a hidden window.
         if !self.accepts_pointer() {
             if matches!(
@@ -128,12 +138,13 @@ impl<B: UiBackend> UiController<B> {
             ) {
                 // An unpresented model cannot accept actions, but a release must
                 // still cancel the backend's old press.
-                self.backend.handle_pointer(PointerEvent::Cancel);
+                self.backend
+                    .handle_surface_pointer(surface, PointerEvent::Cancel);
                 let _ = self.backend.take_repaint_request();
             }
             return None;
         }
-        let action = self.backend.handle_pointer(event);
+        let action = self.backend.handle_surface_pointer(surface, event);
         if self.backend.take_repaint_request() {
             self.dirty = true;
             self.local_repaint = true;

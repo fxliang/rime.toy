@@ -207,12 +207,14 @@ translator:
     session.flush_ui().unwrap();
     assert_eq!(session.ui().model(), host.model());
     assert_eq!(session.ui().model().context.candidates.len(), 3);
+    assert!(session.ui().backend().render_scene().is_none());
     let selected = host.process_key(key(' ' as u32)).unwrap();
     assert_eq!(selected.commit.as_deref(), Some("一"));
     assert!(host.model().context.is_empty());
     host.publish_model().unwrap();
     session.flush_ui().unwrap();
     assert_eq!(session.ui().model(), host.model());
+    assert!(session.ui().backend().render_scene().is_none());
 
     // A real legacy presentation reports its navigation to the real engine.
     // No global hooks, native windows or user data are involved.
@@ -379,9 +381,6 @@ impl LegacyLayoutServices for NavigationHost {
         (100.0, 100.0)
     }
     fn set_input_position(&mut self, _: Rect) {}
-    fn set_visible(&mut self, _: bool) -> Result<(), Self::Error> {
-        Ok(())
-    }
 }
 
 /// No HWND, global hook or desktop effects. A hidden composition must skip
@@ -405,8 +404,4 @@ impl LegacyLayoutServices for HiddenHost {
         (0.0, 0.0)
     }
     fn set_input_position(&mut self, _: Rect) {}
-    fn set_visible(&mut self, visible: bool) -> Result<(), Self::Error> {
-        assert!(!visible);
-        Ok(())
-    }
 }

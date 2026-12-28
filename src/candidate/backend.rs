@@ -39,44 +39,92 @@ pub(super) enum Backend {
         renderer: Rc<RefCell<XamlIslandRenderer>>,
     },
     Wasm {
-        view: crate::ui::wasm::WasmBackend,
-        renderer: Rc<RefCell<HwndDirect2DRenderer>>,
+        view: crate::ui::backends::wasm::WasmBackend,
+        renderer: PluginRenderer,
         scale: f32,
     },
     #[cfg(feature = "lua-ui")]
     Lua {
-        view: crate::ui::lua::LuaBackend,
-        renderer: LuaRenderer,
+        view: crate::ui::backends::lua::LuaBackend,
+        renderer: PluginRenderer,
         scale: f32,
     },
 }
 
-#[cfg(feature = "lua-ui")]
-pub(super) enum LuaRenderer {
+pub(super) enum PluginRenderer {
     Hwnd(Rc<RefCell<HwndDirect2DRenderer>>),
     Composition(Rc<RefCell<DirectCompositionRenderer>>),
 }
 
-#[cfg(feature = "lua-ui")]
-impl LuaRenderer {
-    fn environment(
+#[cfg(all(test, feature = "lua-ui"))]
+type LuaRenderer = PluginRenderer;
+
+impl PluginRenderer {
+    #[cfg(test)]
+    fn suppress_show(&self) {
+        match self {
+            Self::Hwnd(renderer) => renderer.borrow_mut().set_suppress_show(true),
+            Self::Composition(renderer) => renderer.borrow_mut().set_suppress_show(true),
+        }
+    }
+    fn create(settings: &serde_json::Value, thread: u32) -> windows::core::Result<Self> {
+        match settings
+            .get("renderer")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("hwnd_direct2d")
+        {
+            "direct_composition" => {
+                let mut renderer = DirectCompositionRenderer::new()?;
+                renderer.watch_settings(thread, WM_THEME)?;
+                renderer.watch_environment(thread, WM_REPAINT)?;
+                Ok(Self::Composition(Rc::new(RefCell::new(renderer))))
+            }
+            "hwnd_direct2d" => Ok(Self::Hwnd(Rc::new(RefCell::new(
+                HwndDirect2DRenderer::new(
+                    "Microsoft YaHei UI",
+                    14.0,
+                    thread,
+                    WM_THEME,
+                    WM_REPAINT,
+                )?,
+            )))),
+            _ => Err(windows::core::Error::new(
+                E_INVALIDARG,
+                "unsupported plugin renderer",
+            )),
+        }
+    }
+    fn resources(
         &self,
-        input_position: crate::protocol::model::Rect,
-    ) -> Result<(f32, f32, f32), windows::core::Error> {
+        resources: std::collections::HashMap<String, crate::ui::render::IconResource>,
+    ) {
+        match self {
+            Self::Hwnd(renderer) => renderer.borrow_mut().configure_icon_resources(resources),
+            Self::Composition(renderer) => {
+                renderer.borrow_mut().configure_icon_resources(resources)
+            }
+        }
+    }
+    fn services(&self) -> Rc<dyn crate::ui::render::RendererServices> {
         match self {
             Self::Hwnd(renderer) => {
-                let (dpi, work) = renderer.borrow().environment(input_position)?;
-                Ok((
-                    dpi,
-                    (work.right - work.left) as f32,
-                    (work.bottom - work.top) as f32,
-                ))
+                Rc::new(crate::ui::render::RendererServiceAdapter::new(renderer))
             }
             Self::Composition(renderer) => {
-                let work = renderer.borrow().work_area();
-                let scale = renderer.borrow().scale();
-                Ok((scale, work.width, work.height))
+                Rc::new(crate::ui::render::RendererServiceAdapter::new(renderer))
             }
+        }
+    }
+    fn surface_scale(&self, surface: SurfaceId) -> Option<f32> {
+        match self {
+            Self::Hwnd(renderer) => renderer.borrow().surface_scale(surface),
+            Self::Composition(renderer) => renderer.borrow().surface_scale(surface),
+        }
+    }
+    fn surface_origin(&self, surface: SurfaceId) -> Option<(i32, i32)> {
+        match self {
+            Self::Hwnd(renderer) => renderer.borrow().surface_origin(surface),
+            Self::Composition(renderer) => renderer.borrow().surface_origin(surface),
         }
     }
 
@@ -95,9 +143,28 @@ impl LuaRenderer {
 
     fn sync(
         &self,
-        surfaces: Vec<RenderSurface>,
+        mut surfaces: Vec<RenderSurface>,
         repaint: bool,
     ) -> Result<(), windows::core::Error> {
+        for surface in &mut surfaces {
+            if surface.presentation.scale.is_none() {
+                surface.presentation.scale = Some(
+                    super::environment::query(Some(surface.presentation.input_position))?.scale,
+                );
+            }
+        }
+        crate::ui::render::SceneOutput {
+            surfaces: surfaces.clone(),
+        }
+        .validate(
+            self.services()
+                .capabilities()
+                .map_err(|message| windows::core::Error::new(E_FAIL, message))?,
+            self.services()
+                .surface_capabilities()
+                .map_err(|message| windows::core::Error::new(E_FAIL, message))?,
+        )
+        .map_err(|message| windows::core::Error::new(E_FAIL, message))?;
         match self {
             Self::Hwnd(renderer) => sync_surfaces(&mut *renderer.borrow_mut(), surfaces, repaint),
             Self::Composition(renderer) => {
@@ -107,18 +174,41 @@ impl LuaRenderer {
     }
 
     fn hide_all(&self) {
-        for id in SurfaceId::ALL {
-            match self {
-                Self::Hwnd(renderer) => renderer.borrow_mut().hide_surface(id),
-                Self::Composition(renderer) => {
-                    let _ = renderer.borrow_mut().hide(id);
-                }
+        match self {
+            Self::Hwnd(renderer) => {
+                let _ = renderer.borrow_mut().retain_surfaces(&[]);
+            }
+            Self::Composition(renderer) => {
+                let _ = renderer.borrow_mut().retain_surfaces(&[]);
             }
         }
     }
 }
 
 impl Backend {
+    pub fn recover_runtime(
+        &mut self,
+        path: &Path,
+        model: &UiModel,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let pending = match self {
+            Self::Wasm { view, .. } => view.take_recovery_request(),
+            #[cfg(feature = "lua-ui")]
+            Self::Lua { view, .. } => view.take_recovery_request(),
+            _ => false,
+        };
+        if !pending {
+            return Ok(false);
+        }
+        let failed = self.name().to_owned();
+        let mut replacement = Self::create(UiConfig::load_legacy_backend(path)?)?;
+        replacement.update(model)?;
+        *self = replacement;
+        crate::startup::event(format_args!(
+            "UI RUNTIME FALLBACK backend={failed} replacement=legacy"
+        ));
+        Ok(true)
+    }
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let requested = UiConfig::load_backend(path, false);
         match requested {
@@ -143,20 +233,14 @@ impl Backend {
         let thread = unsafe { GetCurrentThreadId() };
         match config {
             BackendConfig::Wasm { plugin, settings } => {
-                let renderer = Rc::new(RefCell::new(HwndDirect2DRenderer::new(
-                    "Microsoft YaHei UI",
-                    14.0,
-                    thread,
-                    WM_THEME,
-                    WM_REPAINT,
-                )?));
-                let weak = Rc::downgrade(&renderer);
-                let measure = Rc::new(move |request: &crate::ui::render::TextMeasure| {
-                    let renderer = weak.upgrade().ok_or("WASM renderer unavailable")?;
-                    let renderer = renderer.try_borrow().map_err(|_| "WASM renderer is busy")?;
-                    renderer.measure_text(request).map_err(|e| e.to_string())
-                });
-                let mut view = crate::ui::wasm::WasmBackend::new(plugin, settings, measure)?;
+                let renderer = PluginRenderer::create(&settings, thread)?;
+                renderer.resources(plugin.resources()?);
+                let mut view = crate::ui::backends::wasm::WasmBackend::new(
+                    plugin,
+                    settings,
+                    renderer.services(),
+                    Rc::new(crate::ui::environment::WindowsPlatformServices),
+                )?;
                 view.dark = crate::ui::theme::apps_use_dark_mode();
                 Ok(Self::Wasm {
                     view,
@@ -166,42 +250,17 @@ impl Backend {
             }
             #[cfg(feature = "lua-ui")]
             BackendConfig::Lua { plugin, settings } => {
-                let renderer = if settings.get("renderer").and_then(serde_json::Value::as_str)
-                    == Some("direct_composition")
-                {
-                    LuaRenderer::Composition(Rc::new(RefCell::new(
-                        DirectCompositionRenderer::new()?
-                    )))
-                } else {
-                    LuaRenderer::Hwnd(Rc::new(RefCell::new(HwndDirect2DRenderer::new(
-                        "Microsoft YaHei UI",
-                        14.0,
-                        thread,
-                        WM_THEME,
-                        WM_REPAINT,
-                    )?)))
-                };
-                let measure: crate::ui::lua::MeasureFn = match &renderer {
-                    LuaRenderer::Hwnd(renderer) => {
-                        let renderer = Rc::downgrade(renderer);
-                        Rc::new(move |request: &crate::ui::render::TextMeasure| {
-                            let renderer = renderer.upgrade().ok_or("Lua renderer unavailable")?;
-                            let renderer =
-                                renderer.try_borrow().map_err(|_| "Lua renderer is busy")?;
-                            UiRenderer::measure_text(&*renderer, request).map_err(|e| e.to_string())
-                        })
-                    }
-                    LuaRenderer::Composition(renderer) => {
-                        let renderer = Rc::downgrade(renderer);
-                        Rc::new(move |request: &crate::ui::render::TextMeasure| {
-                            let renderer = renderer.upgrade().ok_or("Lua renderer unavailable")?;
-                            let renderer =
-                                renderer.try_borrow().map_err(|_| "Lua renderer is busy")?;
-                            UiRenderer::measure_text(&*renderer, request).map_err(|e| e.to_string())
-                        })
-                    }
-                };
-                let mut view = crate::ui::lua::LuaBackend::new(plugin, settings, measure)?;
+                let renderer = PluginRenderer::create(&settings, thread)?;
+                renderer.resources(plugin.resources()?);
+                let services = renderer.services();
+                let mut view = crate::ui::backends::lua::LuaBackend::new(
+                    plugin,
+                    settings,
+                    services,
+                    Rc::new(|reference| {
+                        super::environment::query(reference).map_err(|error| error.to_string())
+                    }),
+                )?;
                 view.dark = crate::ui::theme::apps_use_dark_mode();
                 Ok(Self::Lua {
                     view,
@@ -215,6 +274,9 @@ impl Backend {
                 let mut view = LegacyBackend::new(services);
                 view.set_config(config)?;
                 renderer.borrow().watch_settings(thread, WM_THEME)?;
+                renderer
+                    .borrow_mut()
+                    .watch_environment(thread, WM_REPAINT)?;
                 view.set_dark_mode(crate::ui::backends::legacy::apps_use_dark_mode());
                 Ok(Self::Legacy { view, renderer })
             }
@@ -452,7 +514,7 @@ impl Backend {
             Self::Abc { view, .. } => view.window_origin(),
             Self::Eleven { view, .. } => view.window_origin(),
             Self::Wasm { renderer, .. } => {
-                let (x, y) = renderer.borrow().window_origin();
+                let (x, y) = renderer.window_origin();
                 (x as f32, y as f32)
             }
             #[cfg(feature = "lua-ui")]
@@ -482,7 +544,14 @@ fn sync_surfaces<R>(
 where
     R: UiRenderer<Error = windows::core::Error>,
 {
-    let mut shown = Vec::new();
+    crate::ui::render::validate_surfaces(
+        &surfaces,
+        renderer.capabilities(),
+        renderer.surface_capabilities(),
+    )
+    .map_err(|message| windows::core::Error::new(E_FAIL, message))?;
+    let visible: Vec<_> = surfaces.iter().map(|surface| surface.id).collect();
+    renderer.retain_surfaces(&visible)?;
     for surface in &surfaces {
         surface
             .scene
@@ -494,12 +563,6 @@ where
             renderer.repaint(surface.id, &surface.scene, surface.presentation)?;
         } else {
             renderer.present(surface.id, &surface.scene, surface.presentation)?;
-        }
-        shown.push(surface.id);
-    }
-    for id in SurfaceId::ALL {
-        if !shown.contains(&id) {
-            renderer.hide(id)?;
         }
     }
     Ok(())
@@ -525,23 +588,25 @@ impl UiBackend for Backend {
                 renderer,
                 scale,
             } => {
-                let (dpi_scale, work) = renderer
-                    .borrow()
-                    .environment(model.input_position.unwrap_or_default())?;
-                *scale = dpi_scale;
-                view.environment(
-                    (work.right - work.left) as f32 / dpi_scale,
-                    (work.bottom - work.top) as f32 / dpi_scale,
-                    view.dark,
-                );
+                let environment = super::environment::query(model.input_position)?;
+                *scale = environment.scale;
+                view.set_environment(environment);
+                let mut resources = view.resources.clone();
+                resources.extend(crate::ui::backends::legacy::services::icon_resources(
+                    &model.schema_icons,
+                ));
+                renderer.resources(resources);
                 if let Err(error) = view.update(model) {
-                    for id in SurfaceId::ALL {
-                        renderer.borrow_mut().hide_surface(id);
-                    }
+                    renderer.hide_all();
                     return Err(wasm_error(error));
                 }
                 let surfaces = view.render_surfaces();
-                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)
+                let result = renderer.sync(surfaces, false);
+                if result.is_err() {
+                    view.presentation_failed();
+                    renderer.hide_all();
+                }
+                result
             }
             #[cfg(feature = "lua-ui")]
             Self::Lua {
@@ -549,16 +614,23 @@ impl UiBackend for Backend {
                 renderer,
                 scale,
             } => {
-                let (dpi_scale, work_width, work_height) =
-                    renderer.environment(model.input_position.unwrap_or_default())?;
-                *scale = dpi_scale;
-                view.environment(work_width / dpi_scale, work_height / dpi_scale, view.dark);
+                let mut resources = view.resources.clone();
+                resources.extend(crate::ui::backends::legacy::services::icon_resources(
+                    &model.schema_icons,
+                ));
+                renderer.resources(resources);
                 if let Err(error) = view.update(model) {
                     renderer.hide_all();
                     return Err(wasm_error(error));
                 }
+                *scale = view.environment_scale();
                 let surfaces = view.render_surfaces();
-                renderer.sync(surfaces, false)
+                let result = renderer.sync(surfaces, false);
+                if result.is_err() {
+                    view.presentation_failed();
+                    renderer.hide_all();
+                }
+                result
             }
             Self::Eleven { view, renderer } => {
                 view.update(model)?;
@@ -568,6 +640,9 @@ impl UiBackend for Backend {
                 sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)
             }
             Self::Legacy { view, renderer } => {
+                renderer.borrow_mut().configure_icon_resources(
+                    crate::ui::backends::legacy::services::icon_resources(&model.schema_icons),
+                );
                 view.update(model)?;
                 let surfaces = view.render_surfaces();
                 sync_surfaces(&mut *renderer.borrow_mut(), surfaces, false)?;
@@ -591,12 +666,22 @@ impl UiBackend for Backend {
         match self {
             Self::Wasm { view, renderer, .. } => {
                 let surfaces = view.render_surfaces();
-                sync_surfaces(&mut *renderer.borrow_mut(), surfaces, true)
+                let result = renderer.sync(surfaces, true);
+                if result.is_err() {
+                    view.presentation_failed();
+                    renderer.hide_all();
+                }
+                result
             }
             #[cfg(feature = "lua-ui")]
             Self::Lua { view, renderer, .. } => {
                 let surfaces = view.render_surfaces();
-                renderer.sync(surfaces, true)
+                let result = renderer.sync(surfaces, true);
+                if result.is_err() {
+                    view.presentation_failed();
+                    renderer.hide_all();
+                }
+                result
             }
             Self::Eleven { view, renderer } => {
                 view.repaint()?;
@@ -635,20 +720,26 @@ impl UiBackend for Backend {
         }
     }
     fn handle_pointer(&mut self, event: PointerEvent) -> Option<UiAction> {
+        self.handle_surface_pointer(SurfaceId::Main, event)
+    }
+    fn handle_surface_pointer(
+        &mut self,
+        surface: SurfaceId,
+        event: PointerEvent,
+    ) -> Option<UiAction> {
         match self {
             Self::Wasm {
                 view,
                 renderer,
                 scale,
             } => {
-                let origin = renderer.borrow().window_origin();
-                match view.pointer(event, origin, *scale) {
+                let origin = renderer.surface_origin(surface)?;
+                let dpi = renderer.surface_scale(surface).unwrap_or(*scale);
+                match view.pointer_surface(surface, event, origin, dpi) {
                     Ok(action) => action,
                     Err(error) => {
                         crate::startup::event(format_args!("WASM POINTER ERROR {error}"));
-                        for id in SurfaceId::ALL {
-                            renderer.borrow_mut().hide_surface(id);
-                        }
+                        renderer.hide_all();
                         None
                     }
                 }
@@ -659,8 +750,9 @@ impl UiBackend for Backend {
                 renderer,
                 scale,
             } => {
-                let origin = renderer.window_origin();
-                match view.pointer(event, origin, *scale) {
+                let origin = renderer.surface_origin(surface)?;
+                let dpi = renderer.surface_scale(surface).unwrap_or(*scale);
+                match view.pointer_surface(surface, event, origin, dpi) {
                     Ok(action) => action,
                     Err(error) => {
                         crate::startup::event(format_args!("LUA POINTER ERROR {error}"));
@@ -728,6 +820,268 @@ impl UiBackend for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_renderers_measure_the_same_point_units_and_layout()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::ui::render::*;
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _com = Com;
+        let thread = unsafe { GetCurrentThreadId() };
+        let first =
+            PluginRenderer::create(&serde_json::json!({"renderer":"hwnd_direct2d"}), thread)?;
+        let second = PluginRenderer::create(
+            &serde_json::json!({"renderer":"direct_composition"}),
+            thread,
+        )?;
+        let request = TextLayoutRequest {
+            text: "ABC hello".into(),
+            font: FontSpec {
+                family: "Arial".into(),
+                point_size: 12.0,
+                weight: 700,
+                italic: true,
+                faces: vec![FontFaceSpec {
+                    family: "Arial".into(),
+                    first: 65,
+                    last: 90,
+                    weight: Some(400),
+                    italic: false,
+                    oblique: false,
+                    stretch: None,
+                }],
+                ..Default::default()
+            },
+            line_spacing: Some(TextLineSpacing {
+                height: 30.0,
+                baseline: 20.0,
+            }),
+            ..Default::default()
+        };
+        let a = first.services().measure_layout(&request)?;
+        let b = second.services().measure_layout(&request)?;
+        assert!((a.width - b.width).abs() < 1.0, "{a:?} {b:?}");
+        assert!((a.height - b.height).abs() < 1.0, "{a:?} {b:?}");
+        assert!((a.baseline - b.baseline).abs() < 1.0, "{a:?} {b:?}");
+        Ok(())
+    }
+
+    #[cfg(feature = "lua-ui")]
+    #[test]
+    fn runtime_fault_is_replaced_by_legacy_without_changing_saved_selection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _com = Com;
+        let fixture = crate::ui::registry::Fixture::new();
+        let path = fixture.package(
+            "fault",
+            include_str!("../../examples/lua-backends/abc.lua/backend.toml"),
+            b"",
+        );
+        std::fs::write(
+            path.join("backend.lua"),
+            r#"
+            function render(model)
+                if model.revision > 0 then error("runtime fixture") end
+                return {surfaces={}}
+            end
+            function pointer() return {} end
+        "#,
+        )?;
+        let plugin =
+            crate::ui::registry::Registry::discover(&fixture.config())?.plugin("lua:abc.lua")?;
+        let settings = plugin.settings(&serde_json::json!({}))?;
+        let saved = "backend = \"lua:abc.lua\"\n";
+        std::fs::write(fixture.config(), saved)?;
+        let mut backend = Backend::create(BackendConfig::Lua { plugin, settings })?;
+        let model = UiModel {
+            revision: 1,
+            ..Default::default()
+        };
+        assert!(backend.update(&model).is_err());
+        assert!(backend.recover_runtime(&fixture.config(), &model)?);
+        assert_eq!(backend.name(), "legacy");
+        assert_eq!(std::fs::read_to_string(fixture.config())?, saved);
+        assert!(!backend.recover_runtime(&fixture.config(), &model)?);
+        Ok(())
+    }
+
+    #[cfg(feature = "lua-ui")]
+    #[test]
+    fn lua_multi_surfaces_use_both_native_renderers_and_route_window_input()
+    -> Result<(), Box<dyn std::error::Error>> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _com = Com;
+        let mut message = MSG::default();
+        unsafe {
+            let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
+        }
+        while crate::ui::renderers::input::take_with_surface().is_some() {}
+        for name in ["hwnd_direct2d", "direct_composition"] {
+            let plugin = crate::ui::registry::Plugin {
+                manifest: toml::from_str(include_str!(
+                    "../../examples/lua-backends/abc.lua/backend.toml"
+                ))?,
+                module: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("examples/lua-backends/abc.lua/backend.lua"),
+            };
+            let settings = plugin.settings(&serde_json::json!({"renderer": name}))?;
+            let mut backend = Backend::create(BackendConfig::Lua { plugin, settings })?;
+            if let Backend::Lua { renderer, .. } = &mut backend {
+                match renderer {
+                    LuaRenderer::Hwnd(renderer) => renderer.borrow_mut().set_suppress_show(true),
+                    LuaRenderer::Composition(renderer) => {
+                        renderer.borrow_mut().set_suppress_show(true)
+                    }
+                }
+            }
+            let mut model = UiModel {
+                revision: 1,
+                input_position: Some(Rect {
+                    x: 100.0,
+                    y: 100.0,
+                    width: 1.0,
+                    height: 20.0,
+                }),
+                ..Default::default()
+            };
+            model.context.preedit.value = "ni".into();
+            model
+                .context
+                .candidates
+                .push(crate::protocol::model::Candidate {
+                    text: "你".into(),
+                    comment: "ni".into(),
+                    ..Default::default()
+                });
+            backend.update(&model)?;
+            let surfaces = backend.render_surfaces();
+            assert_eq!(surfaces.len(), 2, "{name}");
+            let candidate = surfaces
+                .iter()
+                .find(|surface| surface.id == SurfaceId::Custom(2))
+                .unwrap();
+            let input = surfaces
+                .iter()
+                .find(|surface| surface.id == SurfaceId::Custom(1))
+                .unwrap();
+            let (hwnd, input_hwnd, scale) = match &backend {
+                Backend::Lua {
+                    renderer, scale, ..
+                } => {
+                    let (hwnd, input_hwnd) = match renderer {
+                        LuaRenderer::Hwnd(renderer) => (
+                            renderer.borrow().surface_hwnd(candidate.id),
+                            renderer.borrow().surface_hwnd(input.id),
+                        ),
+                        LuaRenderer::Composition(renderer) => (
+                            renderer.borrow().surface_hwnd(candidate.id),
+                            renderer.borrow().surface_hwnd(input.id),
+                        ),
+                    };
+                    assert_eq!(
+                        renderer.surface_origin(candidate.id),
+                        candidate.presentation.explicit_origin
+                    );
+                    assert_eq!(
+                        renderer.surface_origin(input.id),
+                        input.presentation.explicit_origin
+                    );
+                    (hwnd.unwrap(), input_hwnd.unwrap(), *scale)
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                candidate.presentation.explicit_origin.unwrap().0,
+                input.presentation.explicit_origin.unwrap().0
+                    + (input.scene.size.width * scale).ceil() as i32
+                    + (8.0 * scale).ceil() as i32
+            );
+            let bounds = candidate
+                .scene
+                .hit_regions
+                .iter()
+                .find(|hit| hit.id == "candidate:0")
+                .unwrap()
+                .rect;
+            let x = ((bounds.x + 1.0) * scale).ceil() as i32;
+            let y = ((bounds.y + 1.0) * scale).ceil() as i32;
+            let lp = LPARAM(((y as u32) << 16 | (x as u32 & 0xffff)) as isize);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
+            }
+            let event = crate::ui::renderers::input::take_with_surface().unwrap();
+            assert_eq!(event.surface, SurfaceId::Custom(2));
+            assert_eq!(
+                backend.handle_surface_pointer(event.surface, event.event),
+                None
+            );
+            backend.repaint()?;
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
+            }
+            let event = crate::ui::renderers::input::take_with_surface().unwrap();
+            assert_eq!(event.surface, SurfaceId::Custom(2));
+            assert_eq!(
+                backend.handle_surface_pointer(event.surface, event.event),
+                Some(UiAction::SelectCandidate(0))
+            );
+            while crate::ui::renderers::input::take_with_surface().is_some() {}
+            model.revision += 1;
+            model.context = Default::default();
+            model.context.auxiliary.value = "英文".into();
+            model.context.auxiliary_kind = Some(crate::protocol::model::AuxiliaryKind::AsciiMode);
+            model.status.ascii_mode = true;
+            backend.update(&model)?;
+            assert_eq!(backend.render_surfaces()[0].id, SurfaceId::Custom(3));
+            assert!(
+                !unsafe { IsWindow(Some(hwnd)) }.as_bool(),
+                "{name}: stale candidate window"
+            );
+            assert!(
+                !unsafe { IsWindow(Some(input_hwnd)) }.as_bool(),
+                "{name}: stale input window"
+            );
+            model.revision += 1;
+            model.context = Default::default();
+            backend.update(&model)?;
+            assert!(backend.render_surfaces().is_empty());
+            if let Backend::Lua { renderer, .. } = &backend {
+                assert!(renderer.surface_origin(SurfaceId::Custom(3)).is_none());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires compiled Rust examples; run scripts/test-wasm.ps1"]
@@ -802,23 +1156,39 @@ mod tests {
                 Some(&model),
             )
         };
-        for id in [
-            "wasm:thirdparty.custom",
-            "wasm:example.horizontal",
-            "wasm:example.vertical",
-            "wasm:example.horizontal",
+        for (id, renderer_name) in [
+            ("wasm:thirdparty.custom", "hwnd_direct2d"),
+            ("wasm:example.horizontal", "hwnd_direct2d"),
+            ("wasm:example.vertical", "hwnd_direct2d"),
+            ("wasm:example.horizontal", "direct_composition"),
+            ("wasm:example.vertical", "direct_composition"),
+            ("wasm:example.horizontal", "direct_composition"),
         ] {
             let response = control(&mut backend, "set_active_backend", id, None);
             assert!(response.success, "{:?}", response.error);
             assert_eq!(backend.name(), id);
+            let response = control(
+                &mut backend,
+                "apply_settings",
+                id,
+                Some(serde_json::json!({"renderer":renderer_name})),
+            );
+            assert!(response.success, "{:?}", response.error);
             let Backend::Wasm { renderer, .. } = &backend else {
                 panic!("expected WASM");
             };
-            renderer.borrow_mut().set_suppress_show(true);
+            renderer.suppress_show();
             backend.update(&model)?;
             backend.repaint()?;
             let scene = backend.render_scene().unwrap();
-            assert!(scene.nodes.iter().any(|n| matches!(n, crate::ui::render::SceneNode::Text { text, .. } if text.contains("你好"))));
+            fn has_text(nodes: &[crate::ui::render::SceneNode]) -> bool {
+                nodes.iter().any(|node| match node {
+                    crate::ui::render::SceneNode::Text { text, .. } => text.contains("你好"),
+                    crate::ui::render::SceneNode::Clip { children, .. } => has_text(children),
+                    _ => false,
+                })
+            }
+            assert!(has_text(&scene.nodes));
             assert!(scene.hit_regions.len() >= 4);
             if id == "wasm:example.vertical" {
                 let compact_width = scene.size.width;
@@ -844,7 +1214,7 @@ mod tests {
             else {
                 unreachable!()
             };
-            let origin = renderer.borrow().window_origin();
+            let origin = renderer.window_origin();
             let scale = *scale;
             let click = |rect: Rect| {
                 (
@@ -1031,7 +1401,7 @@ mod tests {
         view.update(&model)?;
         let surfaces = UiBackend::render_surfaces(&view);
         assert_eq!(surfaces.len(), 1);
-        assert_eq!(surfaces[0].id, SurfaceId::Preedit);
+        assert_eq!(surfaces[0].id, SurfaceId::Custom(1));
         if crate::ui::requirements::check("eleven").is_ok() {
             std::fs::write(file.path(), "backend='eleven'")?;
             view.reload_config(file.path())?;

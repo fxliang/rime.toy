@@ -26,6 +26,7 @@ type WindowLongPtr = i32;
 struct Window(HWND);
 impl Drop for Window {
     fn drop(&mut self) {
+        super::input::unregister_surface(self.0);
         unsafe {
             let _ = DestroyWindow(self.0);
         }
@@ -105,6 +106,8 @@ impl XamlIslandRenderer {
             .ok()?;
         }
         crate::ui::theme::watch_settings(window.0, thread, theme)?;
+        super::input::register_surface(window.0, SurfaceId::Main);
+        crate::ui::environment::watch(window.0, thread, repaint)?;
         // Border.CornerRadius only rounds XAML's background. The host HWND
         // also needs a shape; prefer DWM's antialiased corners on Windows 11.
         let preference = DWMWCP_ROUND;
@@ -188,7 +191,7 @@ impl XamlIslandRenderer {
             0.0
         }
     }
-    pub(crate) fn measure_text(&self, request: &TextMeasure) -> Result<TextMetrics> {
+    fn measure_plain_layout(&self, request: &TextLayoutRequest) -> Result<TextMetrics> {
         let markup = format!(
             "<TextBlock xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Text=\"{{}}{}\" FontFamily=\"{{}}{}\" FontSize=\"{}\" FontWeight=\"{}\" FontStyle=\"{}\" IsTextScaleFactorEnabled=\"False\"/>",
             escape(&request.text),
@@ -262,7 +265,9 @@ impl XamlIslandRenderer {
         let root = x::XamlReader::Load("<Border xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" Background=\"Transparent\"/>")?.cast::<x::UIElement>()?;
         root.cast::<x::IBorder>()?.SetChild(&content)?;
         let mut events = Vec::new();
-        events.push(root.PointerMoved(|_, _| emit(|x, y| PointerEvent::Move { x, y }))?);
+        let input = super::input::source(self.window.0).ok_or_else(Error::from_thread)?;
+        events
+            .push(root.PointerMoved(move |_, _| emit(input, |x, y| PointerEvent::Move { x, y }))?);
         let capture_root = root.clone();
         events.push(root.PointerPressed(move |_, args| {
             if let Some(args) = args.as_ref() {
@@ -277,7 +282,7 @@ impl XamlIslandRenderer {
                 if let Ok(pointer) = args.Pointer() {
                     let _ = capture_root.CapturePointer(&pointer);
                 }
-                emit(|x, y| PointerEvent::LeftPress { x, y });
+                emit(input, |x, y| PointerEvent::LeftPress { x, y });
             }
         })?);
         let release_root = root.clone();
@@ -291,20 +296,20 @@ impl XamlIslandRenderer {
             {
                 return;
             }
-            emit(|x, y| PointerEvent::LeftRelease { x, y });
+            emit(input, |x, y| PointerEvent::LeftRelease { x, y });
             let _ = release_root.ReleasePointerCaptures();
         })?);
-        events.push(root.PointerExited(|_, _| super::input::push(PointerEvent::Leave))?);
-        events.push(root.PointerCanceled(|_, _| super::input::push(PointerEvent::Cancel))?);
-        events.push(root.PointerCaptureLost(|_, _| super::input::push(PointerEvent::Cancel))?);
-        events.push(root.PointerWheelChanged(|_, args| {
+        events.push(root.PointerExited(move |_, _| input.push(PointerEvent::Leave))?);
+        events.push(root.PointerCanceled(move |_, _| input.push(PointerEvent::Cancel))?);
+        events.push(root.PointerCaptureLost(move |_, _| input.push(PointerEvent::Cancel))?);
+        events.push(root.PointerWheelChanged(move |_, args| {
             if let Some(args) = args.as_ref() {
                 if let Ok(delta) = args
                     .GetCurrentPoint(None::<&x::UIElement>)
                     .and_then(|p| p.Properties())
                     .and_then(|p| p.MouseWheelDelta())
                 {
-                    emit(|x, y| PointerEvent::Wheel {
+                    emit(input, |x, y| PointerEvent::Wheel {
                         x,
                         y,
                         delta: delta.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
@@ -319,10 +324,10 @@ impl XamlIslandRenderer {
         Ok(())
     }
 }
-fn emit(event: impl FnOnce(i32, i32) -> PointerEvent) {
+fn emit(source: super::input::EventSource, event: impl FnOnce(i32, i32) -> PointerEvent) {
     let mut point = POINT::default();
     if unsafe { GetCursorPos(&mut point) }.is_ok() {
-        super::input::push(event(point.x, point.y));
+        source.push(event(point.x, point.y));
     }
 }
 unsafe extern "system" fn window_proc(
@@ -348,6 +353,12 @@ unsafe extern "system" fn window_proc(
     }
 }
 impl UiRenderer for XamlIslandRenderer {
+    fn surface_capabilities(&self) -> crate::ui::render::SurfaceCapabilities {
+        crate::ui::render::SurfaceCapabilities {
+            max_surfaces: 1,
+            explicit_origin: true,
+        }
+    }
     type Error = Error;
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities {
@@ -357,8 +368,17 @@ impl UiRenderer for XamlIslandRenderer {
             ..Default::default()
         }
     }
-    fn measure_text(&self, request: &TextMeasure) -> Result<TextMetrics> {
-        self.measure_text(request)
+    fn measure_layout(&self, request: &TextLayoutRequest) -> Result<TextMetrics> {
+        request
+            .validate(self.capabilities())
+            .map_err(|message| Error::new(E_INVALIDARG, message))?;
+        if request.flow != TextFlowSpec::default() || request.line_spacing.is_some() {
+            return Err(Error::new(
+                E_INVALIDARG,
+                "XAML extended layout is unsupported",
+            ));
+        }
+        self.measure_plain_layout(request)
     }
     fn present(
         &mut self,
@@ -371,6 +391,7 @@ impl UiRenderer for XamlIslandRenderer {
         }
         self.set_scene(scene)?;
         let (scale, work) = self.environment(p.input_position)?;
+        let scale = p.scale.unwrap_or(scale);
         let width = (p.size.0 * scale).ceil().max(1.0) as i32;
         let height = (p.size.1 * scale).ceil().max(1.0) as i32;
         let origin = p.explicit_origin.unwrap_or_else(|| {
@@ -642,12 +663,13 @@ mod tests {
             // Exercise the Windows 10 rectangular fallback even on Windows 11.
             renderer.native_rounding = false;
             assert_eq!(renderer.panel_corner_radius(), 0.0);
-            let request = TextMeasure {
+            let request = TextLayoutRequest {
                 text: "{候选} <&\" ' 😀\njgy".into(),
                 font: FontSpec::default(),
                 max_width: None,
+                ..Default::default()
             };
-            let metrics = renderer.measure_text(&request)?;
+            let metrics = renderer.measure_layout(&request)?;
             assert!(metrics.width > 0.0 && metrics.height > 0.0);
             let mut scene = RenderScene {
                 size: Size {

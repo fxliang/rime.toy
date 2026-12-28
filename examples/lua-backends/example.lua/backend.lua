@@ -1,152 +1,90 @@
+local hits, pressed, revision = {}, nil, nil
+
 local function rect(x, y, width, height)
-    return { x = x, y = y, width = width, height = height }
+    return { x=x, y=y, width=math.max(0,width), height=math.max(0,height) }
 end
-
-local function text_node(x, y, width, height, text, point, color, baseline)
-    return {
-        kind = "text",
-        rect = rect(x, y, width, height),
-        text = text or "",
-        style = {
-            font_face = "Microsoft YaHei UI",
-            font_point = point,
-            color = color,
-            line_height = height,
-            baseline = baseline,
-        },
-    }
+local function color(rgb, alpha)
+    return {red=(rgb>>16)&255,green=(rgb>>8)&255,blue=rgb&255,alpha=alpha or 255}
 end
-
+local function measure(text, point)
+    return renderer.measure_layout {text=text,font={family="Microsoft YaHei UI",point_size=point}}
+end
+local function text(nodes, bounds, value, point, rgb, metrics)
+    nodes[#nodes+1]={Text={rect=bounds,text=value,font={family="Microsoft YaHei UI",point_size=point},
+        color=color(rgb),line_spacing={height=bounds.height,baseline=metrics.baseline}}}
+end
 function render(model, context)
-    local has_content = model.preedit ~= "" or model.auxiliary ~= ""
-        or #model.candidates > 0
-    if not has_content then
-        return {
-            width = 0.0, height = 0.0, background = 0xffffff,
-            background_alpha = 0,
-            nodes = {}, hits = {},
-        }
+    if revision~=model.revision then pressed,revision=nil,model.revision end
+    hits={}
+    local c=model.context
+    if model.status.disabled or (c.preedit.value=="" and c.auxiliary.value=="" and #c.candidates==0) then
+        return {surfaces={}}
     end
-
-    local has_candidates = #model.candidates > 0
-    local natural_width
-    if has_candidates then
-        natural_width = 120.0
-        for _, candidate in ipairs(model.candidates) do
-            natural_width = math.max(natural_width,
-                52.0 + (candidate.text_width or 0) + (candidate.comment_width or 0))
-        end
-    else
-        natural_width = math.max(
-            (model.preedit_width or 0) + 24.0,
-            (model.auxiliary_width or 0) + 24.0)
+    local point=context.settings.font_point
+    local preedit,auxiliary=measure(c.preedit.value,point),measure(c.auxiliary.value,11)
+    local rows,width={},math.max(120,preedit.width+24,auxiliary.width+24)
+    for _,candidate in ipairs(c.candidates) do
+        local primary,comment=measure(candidate.text,point),measure(candidate.comment,11)
+        rows[#rows+1]={primary=primary,comment=comment}
+        width=math.max(width,52+primary.width+comment.width)
     end
-    local width = math.min(natural_width, context.max_width)
-    local nodes = {}
-    local hits = {}
-    local margin_x = 12
-    local margin_top = 12
-    local margin_bottom = 6
-    local content_spacing = 6
-    local hilite_padding_x = 4
-    local hilite_padding_y = 3
-    local candidate_spacing = 4
-    local y = margin_top
-    local panel_node = {
-        kind = "fill",
-        rect = rect(0, 0, width, 1),
-        color = 0xffffff,
-        -- The swap chain is transparent; this is only the translucent panel.
-        alpha = 168,
-        radius = 8,
-    }
-    table.insert(nodes, panel_node)
-    if model.preedit ~= "" then
-        local preedit_height = math.max(1, model.preedit_height or context.font_point * 1.35)
-        table.insert(nodes, text_node(margin_x, y, width - 2 * margin_x,
-            preedit_height,
-            model.preedit, context.font_point, 0x202020,
-            model.preedit_baseline))
-        y = y + preedit_height
-    end
-    if model.auxiliary ~= "" then
-        local auxiliary_height = math.max(1, model.auxiliary_height or 11 * 1.35)
-        table.insert(nodes, text_node(margin_x, y, width - 2 * margin_x,
-            auxiliary_height,
-            model.auxiliary, 11, 0x666666,
-            model.auxiliary_baseline))
-        y = y + auxiliary_height
-    end
-
-    if has_candidates then
-        if model.preedit ~= "" or model.auxiliary ~= "" then
-            y = y + content_spacing
-        end
-        for index, candidate in ipairs(model.candidates) do
-            local zero_index = index - 1
-            local row_height = math.max(
-                candidate.text_height or context.font_point * 1.35,
-                candidate.comment_height or 11 * 1.35)
-            local row_box_height = row_height + 2 * hilite_padding_y
-            local row_x = margin_x
-            if zero_index == model.highlighted then
-                table.insert(nodes, {
-                    kind = "fill",
-                    rect = rect(row_x, y, width - 2 * row_x, row_box_height),
-                    color = 0xddeeff,
-                    radius = 4,
-                })
-            end
-            local text_y = y + hilite_padding_y
-                + (row_height - (candidate.text_height or row_height)) / 2
-            local comment_y = y + hilite_padding_y
-                + (row_height - (candidate.comment_height or row_height)) / 2
-            table.insert(nodes, text_node(row_x, text_y, 24, row_height,
-                candidate.label, context.font_point, 0x202020,
-                candidate.text_baseline))
-            local text_x = row_x + 24 + hilite_padding_x
-            local text_width = math.min(candidate.text_width or 120,
-                width - text_x - margin_x)
-            local comment_x = text_x + text_width + hilite_padding_x
-            local comment_width = math.max(0, width - comment_x - margin_x)
-            table.insert(nodes, text_node(text_x, text_y, text_width,
-                candidate.text_height or row_height,
-                candidate.text, context.font_point, 0x202020,
-                candidate.text_baseline))
-            table.insert(nodes, text_node(comment_x, comment_y, comment_width,
-                candidate.comment_height or row_height,
-                candidate.comment, 11, 0x666666,
-                candidate.comment_baseline))
-            table.insert(hits, {
-                id = tostring(zero_index),
-                rect = rect(row_x, y, width - 2 * row_x, row_box_height),
-                action = { kind = "select", index = zero_index },
-            })
-            y = y + row_box_height
-            if index < #model.candidates then
-                y = y + candidate_spacing
-            end
+    width=math.min(width,context.max_width)
+    local transparent=renderer.capabilities().transparent_surfaces
+    local nodes,y={},12
+    local panel={rect=rect(0,0,width,1),color=color(0xffffff,168),corner_radius=8}
+    nodes[#nodes+1]={FillRect=panel}
+    for _,entry in ipairs{{c.preedit.value,preedit,point,0x202020},{c.auxiliary.value,auxiliary,11,0x666666}} do
+        if entry[1]~="" then
+            text(nodes,rect(12,y,width-24,math.max(1,entry[2].height)),entry[1],entry[3],entry[4],entry[2])
+            y=y+math.max(1,entry[2].height)
         end
     end
-
-    panel_node.rect = rect(0, 0, width, y + margin_bottom)
-
-    return {
-        width = width,
-        height = y + margin_bottom,
-        background = 0x000000,
-        background_alpha = 0,
-        nodes = nodes,
-        hits = hits,
-    }
+    if #c.candidates>0 and (c.preedit.value~="" or c.auxiliary.value~="") then y=y+6 end
+    for i,candidate in ipairs(c.candidates) do
+        local row=rows[i]
+        local height=math.max(row.primary.height,row.comment.height,1)+6
+        local bounds=rect(12,y,width-24,height)
+        hits[#hits+1]={id=tostring(i-1),rect=bounds,index=i-1}
+        if i-1==c.highlighted or pressed==i-1 then
+            nodes[#nodes+1]={FillRect={rect=bounds,color=color(pressed==i-1 and 0xaaccee or 0xddeeff),corner_radius=4}}
+        end
+        text(nodes,rect(12,y+3,24,height-6),candidate.label,point,0x202020,row.primary)
+        local tw=math.min(row.primary.width,math.max(0,width-52))
+        text(nodes,rect(40,y+3,tw,height-6),candidate.text,point,0x202020,row.primary)
+        text(nodes,rect(44+tw,y+3,width-56-tw,height-6),candidate.comment,11,0x666666,row.comment)
+        y=y+height+(i<#c.candidates and 4 or 0)
+    end
+    local height=math.min(y+6,context.max_height)
+    panel.rect=rect(0,0,width,height)
+    local regions={}
+    for _,hit in ipairs(hits) do regions[#regions+1]={id=hit.id,rect=hit.rect} end
+    return {surfaces={{id="main",
+        scene={size={width=width,height=height},background=color(0,transparent and 0 or 255),
+            nodes=nodes,hit_regions=regions},
+        presentation={size={width,height},input_position=context.environment.anchor,
+            panel_position=model.panel_position,scale=context.environment.scale}}}}
 end
-
 function pointer(model, event, context)
-    if event.kind == "wheel" then
-        return {
-            frame = nil,
-            action = { kind = "page", down = event.delta < 0 },
-        }
+    local hit
+    if event.surface=="main" then
+        for _,cell in ipairs(hits) do
+            local b=cell.rect
+            if event.x>=b.x and event.y>=b.y and event.x<b.x+b.width and event.y<b.y+b.height then hit=cell.index;break end
+        end
     end
-    return { frame = nil, action = nil }
+    local before,action=pressed,nil
+    if event.kind=="press" then pressed=hit
+    elseif event.kind=="release" then
+        if hit~=nil and pressed==hit then action={kind="select",index=hit} end
+        pressed=nil
+    elseif event.kind=="click" and hit~=nil then action={kind="select",index=hit}
+    elseif event.kind=="cancel" or event.kind=="leave" or (event.kind=="move" and hit~=pressed) then pressed=nil
+    elseif event.kind=="wheel" and event.delta~=0 and #model.context.candidates>0 then
+        local c=model.context
+        local down=event.delta<0
+        if (down and (c.total_pages==0 or c.page+1<c.total_pages)) or (not down and c.page>0) then
+            action={kind="page",down=down}
+        end
+    end
+    return {graphics=before~=pressed and render(model,context) or nil,action=action}
 end

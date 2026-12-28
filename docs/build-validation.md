@@ -39,6 +39,39 @@ cargo xtask generate-ui-protocol
 交叉编译测试使用 `cargo xtask test --target <triple> --no-run --features lua-ui --all-targets`；
 只有目标架构兼容的环境才运行测试。`cargo check` 不验证最终链接或运行行为。
 
+## 本机 WSL 构建 WASM 的备用方式
+
+Windows 工具链缺少 WASM target 时，可在 WSL 使用与 rustc 匹配的 `rust-src`
+从源码构建标准库。2026-12-28 已通过此方式重编译当前 ABI 2 的两个示例，
+并在 Windows 运行真实模块回归。Windows/CI 的标准入口仍使用预编译 target。
+
+在仓库根目录的 WSL shell 执行：
+
+```sh
+env CARGO_HOME=/tmp/opencode/rime-toy-wasm-cargo-home RUSTC_BOOTSTRAP=1 \
+  cargo build --locked -Z build-std=std,panic_abort \
+  --target wasm32-unknown-unknown \
+  --target-dir /tmp/opencode/rime-toy-wasm-build \
+  -p rime-toy-wasm-horizontal -p rime-toy-wasm-vertical --release
+```
+
+示例中的隔离 Cargo home 用于避开其他项目的用户级依赖 patch，保持本仓库
+lockfile 不变。首次使用时需准备该目录的 registry 配置和依赖缓存；
+已有缓存可复用，目录被清理后需重新准备。
+
+将 `/tmp/opencode/rime-toy-wasm-build/wasm32-unknown-unknown/release/` 下的
+`rime_toy_wasm_{horizontal,vertical}.wasm` 复制到仓库
+`target/wasm32-unknown-unknown/release/` 后，执行：
+
+```sh
+cargo.exe run --locked -p xtask -- test-wasm \
+  --target x86_64-pc-windows-msvc --use-existing-wasm
+```
+
+此时 `--use-existing-wasm` 复用刚从当前源码构建的模块，同步至 x64 Release
+的 `backend/` 并运行真实 Windows 插件回归。依赖均已缓存时可追加 `--offline`；
+`build-std` 本身不消除依赖下载需求。
+
 ## Rust 任务入口
 
 仓库提供独立的 `xtask` workspace member，通过 Cargo alias 运行，
@@ -73,36 +106,40 @@ DLL 来自对应架构的依赖目录，发布包只收录已知示例，不读�
 `test-ui-protocol` 默认验证 x86/x64 双向互通，可用 `--targets` 指定逗号分隔的目标。
 `build-caret-probes --output target/caret-probes-check` 可单独校验探针。
 
-CI 主流程已改用 xtask；原 PS1 保留作为兼容入口，并继续运行其回归测试。
-许可材料刷新仍使用 `scripts/update-third-party.py`。
+CI 使用 xtask，PowerShell 入口提供相应的 build/test/package、WASM 和协议任务；
+两者默认 UI feature 均为 `lua-ui`。WASM 复制前检查两个模块均存在，
+避免缺少文件时只更新一半。许可材料刷新使用 `scripts/update-third-party.py`。
+
+构建只更新 `target/<target>/`。手工更新运行目录前应备份现有文件，
+同步主程序、UI、DLL 和整套 backend，并按新示例迁移用户配置；
+本地 `backend/`、运行配置、词库和日志不进入源码提交。
 
 ## 已验证范围
 
-截至 2026-12-27，本地使用现成 WASM 产物验证：
+截至 2026-12-28，当前源码的本地验证结果如下；不以历史批次结果代替当前验证。
 
-- x86/x64 host/UI Release 构建、EXE/DLL 架构，以及真实 WASM 插件回归通过。
-- 本轮构建、完整回归、WASM 回归及独立 UI/跨位数协议测试均经 xtask 执行；
-  协议生成文件无差异。Rust 原生 ZIP 的路径、内容和 SHA256 已独立核对。
-- 构建工具常规测试 11 项通过、1 项默认忽略；该忽略项已另行执行，
-  在隔离目录中校验并解压官方 x86/x64 缓存包，未改动现用依赖。
-  下载器通过本地 HTTP 用例及内容校验负向测试，未重新下载官方资产。
-  Clippy 严格检查通过，原生探针的字节与原版一致。
-- x86/x64 启用 `lua-ui` 的完整回归各 195 项通过、7 项忽略，集成测试通过；
-  Lua 示例使用实际清单并校验 settings，覆盖渲染、空状态和滚轮。
-- host-only 和真实 librime 集成回归通过；
-  x86/x64 独立 UI、传输和双向跨位数协议回归通过。
-- ARM64 三方依赖准备、架构校验及 `cargo check --all-targets` 通过；
-  链接、打包与运行尚未验收。
-- 脚本回归覆盖官方源、代理与 CI 隔离、target 隔离、错误 DLL 架构拒绝、
-  PowerShell 参数转发与环境恢复。依赖边界检查覆盖 host 排除 UI runtime/codegen、
-  UI 排除 librime。
-- x86/x64 探针生成结果与原版字节一致，篡改指令的负向检查被拒绝；
-  不代表真实应用注入、跨位数或超时恢复已通过桌面验收。
-- 许可清单及拒绝用例通过；x86/x64 ZIP 已校验完整性、SHA256、
-  EXE/DLL 架构、Lua/WASM 示例与源产物一致性、默认配置和版权材料。
-- x64 `-SkipWasm` 构建通过；将 WASM 脚本的 Cargo 参数设为不存在的命令，
-  `-UseExisting` 仍能复制成功，确认复用路径不调用 WASM 编译器。
-- 本次未验证 WASM target 安装及默认 WASM 源码构建，仍待可用工具链或 CI 验证。
+| 范围 | 实际结果 |
+| --- | --- |
+| Windows 完整测试 | x86/x64 `xtask test --features lua-ui --all-targets` 各 211 项库测试通过、7 项忽略，另有 3 项真实 librime 集成测试通过 |
+| UI-only 与公共契约 | x64 `lua-ui` 库测试 181 项通过、6 项忽略；graphics 5 项通过，SDK 编译及 doc-test 通过 |
+| WASM | 当前 SDK/示例经 WSL build-std 重编译；x86/x64 xtask、x64 PowerShell 真实模块回归通过，覆盖 HWND Direct2D 和 DirectComposition |
+| 协议与独立 UI | x86/x64 transport、独立 Release UI 启动/重载/带候选切换/退出及双向跨位数通信通过；x64 PowerShell 协议入口通过 |
+| 构建 | x64 host/UI、x86 UI Release 构建通过；x64 发布别名、模块与清单已逐字节核对 |
+| 打包 | x64 xtask/PowerShell ZIP 文件集合与内容一致，仅工具链说明文件换行编码不同；四个插件为 ABI 2，无运行数据或 PDB |
+| 构建工具 | xtask check 的格式、依赖边界、许可及工具测试通过；构建支持库 1 项、xtask 11 项通过，1 项环境测试忽略 |
+| PowerShell 检查 | 官方源与代理隔离、target/DLL 架构、参数转发及环境恢复、许可证负向检查通过；缺少第二个 WASM 模块时不覆盖旧文件 |
+| 协议生成 | 重新生成后无源码差异 |
+
+本地验证限制：
+
+- ARM64 `--no-run` 被缺少 ARM64 MSVC `cl.exe` 阻断，当前变更尚未通过本机
+  编译/链接验证。CI 安装 ARM64 C++ tools 并使用 `amd64_arm64`，结果待远端确认。
+- Windows 原生 WASM target 的安装和默认源码构建未在本机验证；本地使用上述
+  WSL 备用路径，CI 使用标准 target。
+- 严格 Clippy 尚未通过，存在 `collapsible_if`、enum 大小及生成代码等警告；
+  `xtask check` 通过不代表 Clippy 通过。
+- 自动化隐藏窗口、模拟 DPI、探针字节校验和错误注入不能代替真实应用、跨屏、
+  焦点、透明像素、设备丢失或长期热重载验收，详见[桌面清单](desktop-acceptance.md)。
 
 ## CI 与发布
 

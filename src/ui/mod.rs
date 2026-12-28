@@ -5,6 +5,7 @@ pub mod backends;
 #[cfg(feature = "ui-runtime")]
 pub mod config;
 mod controller;
+pub mod environment;
 #[cfg(feature = "lua-ui")]
 pub mod lua;
 #[cfg(feature = "ui-runtime")]
@@ -45,6 +46,13 @@ pub trait UiBackend {
     }
     fn handle_pointer(&mut self, _event: PointerEvent) -> Option<UiAction> {
         None
+    }
+    fn handle_surface_pointer(
+        &mut self,
+        _surface: render::SurfaceId,
+        event: PointerEvent,
+    ) -> Option<UiAction> {
+        self.handle_pointer(event)
     }
     /// Local interaction changed presentation without an engine action.
     fn take_repaint_request(&mut self) -> bool {

@@ -1,4 +1,5 @@
 /target/
+/backend/
 /third_party/librime/
 /.cache/
 /log/

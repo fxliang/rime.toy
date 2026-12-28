@@ -5,7 +5,8 @@ use super::{
 use crate::protocol::model::{AuxiliaryKind, Rect, UiModel};
 use crate::ui::render::{
     AntialiasMode, Color as SceneColor, FontSpec, HitRegion, RenderPresentation, RenderScene,
-    RenderSurface, SceneNode, Size, SurfaceId, TextAlign, TextCaret, TextMeasure, TextMetrics,
+    RenderSurface, SceneNode, Size, SurfaceId, TextAlign, TextCaret, TextLayoutRequest,
+    TextMetrics,
 };
 use crate::ui::renderers::HwndDirect2DRenderer;
 use crate::ui::{PointerEvent, UiAction, UiBackend};
@@ -13,6 +14,10 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+const PREEDIT_SURFACE: SurfaceId = SurfaceId::Custom(1);
+const CANDIDATE_SURFACE: SurfaceId = SurfaceId::Custom(2);
+const MODE_SURFACE: SurfaceId = SurfaceId::Custom(3);
 
 pub struct AbcBackend {
     settings: Settings,
@@ -33,7 +38,7 @@ pub struct AbcBackend {
 
 pub(crate) trait AbcLayoutServices {
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, Rect)>;
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics>;
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics>;
 }
 
 /// Backend-facing ABC environment and measurement service. The shell owns the
@@ -61,24 +66,14 @@ impl AbcServices {
 
 impl AbcLayoutServices for AbcServices {
     fn environment(&self, anchor: Rect) -> windows::core::Result<(f32, Rect)> {
-        let renderer = self.renderer()?;
-        let renderer = renderer.borrow();
-        let (scale, work) = renderer.environment(anchor)?;
-        Ok((
-            scale,
-            Rect {
-                x: work.left as f32,
-                y: work.top as f32,
-                width: (work.right - work.left) as f32,
-                height: (work.bottom - work.top) as f32,
-            },
-        ))
+        let environment = crate::ui::environment::query(Some(anchor))?;
+        Ok((environment.scale, environment.work_area))
     }
 
-    fn measure_text(&self, request: &TextMeasure) -> windows::core::Result<TextMetrics> {
+    fn measure_text(&self, request: &TextLayoutRequest) -> windows::core::Result<TextMetrics> {
         let renderer = self.renderer()?;
         let renderer = renderer.borrow();
-        renderer.measure_text(request)
+        renderer.measure_layout(request)
     }
 }
 
@@ -113,9 +108,9 @@ fn rect_bounds(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     rect(left, top, right, bottom)
 }
 
-fn font(point: f32, align: TextAlign) -> FontSpec {
+fn font(family: &str, point: f32, align: TextAlign) -> FontSpec {
     FontSpec {
-        family: "SimSun".into(),
+        family: family.into(),
         point_size: point,
         weight: 400,
         italic: false,
@@ -124,16 +119,16 @@ fn font(point: f32, align: TextAlign) -> FontSpec {
     }
 }
 
-fn normal_font(point: f32) -> FontSpec {
-    font(point, TextAlign::Leading)
+fn normal_font(family: &str, point: f32) -> FontSpec {
+    font(family, point, TextAlign::Leading)
 }
 
-fn label_font(point: f32) -> FontSpec {
-    font(point * 0.75, TextAlign::Center)
+fn label_font(family: &str, point: f32) -> FontSpec {
+    font(family, point * 0.75, TextAlign::Center)
 }
 
-fn centered_font(point: f32) -> FontSpec {
-    font(point, TextAlign::Center)
+fn centered_font(family: &str, point: f32) -> FontSpec {
+    font(family, point, TextAlign::Center)
 }
 
 fn base_scene(width: f32, height: f32) -> RenderScene {
@@ -321,10 +316,11 @@ impl AbcBackend {
         let max_width = (work.width / scale.max(0.01)).max(16.0);
         let font_point = self.settings.font_point;
         let input_size = if preedit_visible {
-            let text_metrics = self.services.measure_text(&TextMeasure {
+            let text_metrics = self.services.measure_text(&TextLayoutRequest {
                 text: model.context.preedit.value.clone(),
-                font: normal_font(font_point),
+                font: normal_font(&self.settings.font_face, font_point),
                 max_width: None,
+                ..Default::default()
             })?;
             self.metrics.input_height = self
                 .metrics
@@ -336,10 +332,11 @@ impl AbcBackend {
                 cursor_position(&model.context.preedit.value, model.context.preedit.cursor);
             let prefix_width = self
                 .services
-                .measure_text(&TextMeasure {
+                .measure_text(&TextLayoutRequest {
                     text: prefix,
-                    font: normal_font(font_point),
+                    font: normal_font(&self.settings.font_face, font_point),
                     max_width: None,
+                    ..Default::default()
                 })?
                 .width;
             let area_width = (self.preedit_width - 6.0 - PAD).max(1.0);
@@ -355,10 +352,11 @@ impl AbcBackend {
             preedit_visible.then(|| popup_position(&anchor_px, input_size, &work_px));
         self.preedit_origin = input_origin;
         if candidates_visible {
-            let label_metrics = self.services.measure_text(&TextMeasure {
+            let label_metrics = self.services.measure_text(&TextLayoutRequest {
                 text: "数字".into(),
-                font: label_font(font_point),
+                font: label_font(&self.settings.font_face, font_point),
                 max_width: None,
+                ..Default::default()
             })?;
             self.metrics.label_width = self.metrics.label_width.max(label_metrics.width + 8.0);
             self.metrics.label_height = self
@@ -369,20 +367,22 @@ impl AbcBackend {
             let mut text_widths = Vec::with_capacity(model.context.candidates.len());
             for (index, candidate) in model.context.candidates.iter().enumerate() {
                 let text = format!("{}:{}", index + 1, candidate.text);
-                let text_metrics = self.services.measure_text(&TextMeasure {
+                let text_metrics = self.services.measure_text(&TextLayoutRequest {
                     text,
-                    font: normal_font(font_point),
+                    font: normal_font(&self.settings.font_face, font_point),
                     max_width: None,
+                    ..Default::default()
                 })?;
                 // The em size excludes font line spacing and can clip descenders
                 // when DirectWrite clips drawing to the row rectangle.
                 self.metrics.row = self.metrics.row.max(text_metrics.height.ceil() + 2.0);
                 self.candidate_text_widths.push(text_metrics.width);
                 let comment_width = if self.settings.show_comment && !candidate.comment.is_empty() {
-                    let comment_metrics = self.services.measure_text(&TextMeasure {
+                    let comment_metrics = self.services.measure_text(&TextLayoutRequest {
                         text: candidate.comment.clone(),
-                        font: font(font_point, TextAlign::Trailing),
+                        font: font(&self.settings.font_face, font_point, TextAlign::Trailing),
                         max_width: None,
+                        ..Default::default()
                     })?;
                     self.metrics.row = self.metrics.row.max(comment_metrics.height.ceil() + 2.0);
                     GAP + comment_metrics.width
@@ -428,6 +428,7 @@ impl AbcBackend {
             },
             corner_style: Default::default(),
             explicit_origin: Some(origin),
+            scale: Some(self.scale),
         }
     }
 
@@ -447,7 +448,7 @@ impl AbcBackend {
                 height: area.height,
             },
             text: preedit.value.clone(),
-            font: normal_font(self.settings.font_point),
+            font: normal_font(&self.settings.font_face, self.settings.font_point),
             color: rgb(0x000000),
             flow: Default::default(),
             line_spacing: None,
@@ -471,7 +472,7 @@ impl AbcBackend {
         scene.nodes.push(SceneNode::Text {
             rect: layout.label_rect,
             text: "数字".into(),
-            font: label_font(self.settings.font_point),
+            font: label_font(&self.settings.font_face, self.settings.font_point),
             color: rgb(0x000080),
             flow: Default::default(),
             line_spacing: None,
@@ -515,7 +516,7 @@ impl AbcBackend {
                             ..bounds
                         },
                         text: format!("{}:{}", index + 1, candidate.text),
-                        font: normal_font(self.settings.font_point),
+                        font: normal_font(&self.settings.font_face, self.settings.font_point),
                         color: if !usable {
                             rgb(0x808080)
                         } else if highlighted {
@@ -532,7 +533,11 @@ impl AbcBackend {
                         scene.nodes.push(SceneNode::Text {
                             rect: rect(comment_left, cell.top, cell.right, cell.bottom),
                             text: candidate.comment.clone(),
-                            font: font(self.settings.font_point, TextAlign::Trailing),
+                            font: font(
+                                &self.settings.font_face,
+                                self.settings.font_point,
+                                TextAlign::Trailing,
+                            ),
                             color: rgb(0x606060),
                             flow: Default::default(),
                             line_spacing: None,
@@ -574,7 +579,7 @@ impl AbcBackend {
             } else {
                 "中".into()
             },
-            font: centered_font(self.settings.font_point),
+            font: centered_font(&self.settings.font_face, self.settings.font_point),
             color: rgb(0x800080),
             flow: Default::default(),
             line_spacing: None,
@@ -691,7 +696,7 @@ impl UiBackend for AbcBackend {
             let scene = self.preedit_scene();
             let size = (scene.size.width, scene.size.height);
             surfaces.push(RenderSurface {
-                id: SurfaceId::Preedit,
+                id: PREEDIT_SURFACE,
                 scene,
                 presentation: self.presentation(size, origin),
             });
@@ -701,7 +706,7 @@ impl UiBackend for AbcBackend {
                 let scene = self.candidate_scene();
                 let size = (scene.size.width, scene.size.height);
                 surfaces.push(RenderSurface {
-                    id: SurfaceId::Candidates,
+                    id: CANDIDATE_SURFACE,
                     scene,
                     presentation: self.presentation(size, origin),
                 });
@@ -711,7 +716,7 @@ impl UiBackend for AbcBackend {
             let scene = self.indicator_scene();
             let size = (scene.size.width, scene.size.height);
             surfaces.push(RenderSurface {
-                id: SurfaceId::ModeIndicator,
+                id: MODE_SURFACE,
                 scene,
                 presentation: self.presentation(size, origin),
             });
@@ -783,7 +788,7 @@ mod tests {
                     )?;
                     shown.push(surface.id);
                 }
-                for id in SurfaceId::ALL {
+                for id in renderer.surface_ids() {
                     if !shown.contains(&id) {
                         UiRenderer::hide(&mut *renderer, id)?;
                     }
@@ -869,7 +874,7 @@ mod tests {
             assert_eq!(surfaces.len(), 2);
             let preedit = surfaces
                 .iter()
-                .find(|surface| surface.id == SurfaceId::Preedit)
+                .find(|surface| surface.id == PREEDIT_SURFACE)
                 .unwrap();
             let preedit_width = backend.view.preedit_width;
             assert_eq!(
@@ -886,7 +891,7 @@ mod tests {
             )));
             let candidates = surfaces
                 .iter()
-                .find(|surface| surface.id == SurfaceId::Candidates)
+                .find(|surface| surface.id == CANDIDATE_SURFACE)
                 .unwrap();
             assert_eq!(
                 (candidates.scene.size.width, candidates.scene.size.height),
@@ -915,16 +920,16 @@ mod tests {
             assert!(candidate_colors.contains(&("2:泥", (0x80, 0x00, 0x80))));
             assert_eq!(candidates.scene.hit_regions.len(), 6);
             let renderer = backend.renderer.borrow();
-            let preedit_origin = renderer.surface_origin(SurfaceId::Preedit).unwrap();
-            let candidate_origin = renderer.surface_origin(SurfaceId::Candidates).unwrap();
+            let preedit_origin = renderer.surface_origin(PREEDIT_SURFACE).unwrap();
+            let candidate_origin = renderer.surface_origin(CANDIDATE_SURFACE).unwrap();
             let scale = backend.view.scale;
             assert_eq!(
                 candidate_origin.0,
                 preedit_origin.0 + pixels(preedit_width, scale) + pixels(GAP, scale)
             );
-            assert!(renderer.surface_hwnd(SurfaceId::Preedit).is_some());
-            let hwnd = renderer.surface_hwnd(SurfaceId::Candidates).unwrap();
-            assert!(renderer.surface_hwnd(SurfaceId::Candidates).is_some());
+            assert!(renderer.surface_hwnd(PREEDIT_SURFACE).is_some());
+            let hwnd = renderer.surface_hwnd(CANDIDATE_SURFACE).unwrap();
+            assert!(renderer.surface_hwnd(CANDIDATE_SURFACE).is_some());
             let cell = *backend
                 .view
                 .candidate_layout
@@ -944,7 +949,7 @@ mod tests {
         let pressed_scene = session.ui().backend().view.render_surfaces();
         let pressed_candidates = pressed_scene
             .iter()
-            .find(|surface| surface.id == SurfaceId::Candidates)
+            .find(|surface| surface.id == CANDIDATE_SURFACE)
             .unwrap();
         assert!(pressed_candidates.scene.nodes.iter().any(|node| matches!(
             node,
@@ -1018,11 +1023,15 @@ mod tests {
                 })
                 .unwrap();
             assert!(candidate_bounds.x + candidate_bounds.width + GAP <= bounds.x);
-            let measured = backend.renderer.borrow_mut().measure_text(&TextMeasure {
-                text,
-                font,
-                max_width: None,
-            })?;
+            let measured = backend
+                .renderer
+                .borrow_mut()
+                .measure_layout(&TextLayoutRequest {
+                    text,
+                    font,
+                    max_width: None,
+                    ..Default::default()
+                })?;
             assert!(bounds.width >= measured.width);
             assert!(bounds.height >= measured.height.ceil() + 2.0);
             for node in &scene.nodes {
@@ -1030,18 +1039,23 @@ mod tests {
                     rect, text, font, ..
                 } = node
                 {
-                    let measured = backend.renderer.borrow().measure_text(&TextMeasure {
-                        text: text.clone(),
-                        font: font.clone(),
-                        max_width: None,
-                    })?;
+                    let measured =
+                        backend
+                            .renderer
+                            .borrow()
+                            .measure_layout(&TextLayoutRequest {
+                                text: text.clone(),
+                                font: font.clone(),
+                                max_width: None,
+                                ..Default::default()
+                            })?;
                     assert!(rect.height >= measured.height.ceil() + 2.0, "{text}");
                 }
             }
             let origin = backend
                 .renderer
                 .borrow()
-                .surface_origin(SurfaceId::Candidates)
+                .surface_origin(CANDIDATE_SURFACE)
                 .unwrap();
             let next = *backend
                 .view
@@ -1107,7 +1121,7 @@ mod tests {
         session.flush_ui().unwrap();
         let surfaces = session.ui().backend().view.render_surfaces();
         assert_eq!(surfaces.len(), 1);
-        assert_eq!(surfaces[0].id, SurfaceId::ModeIndicator);
+        assert_eq!(surfaces[0].id, MODE_SURFACE);
         assert_eq!(
             (surfaces[0].scene.size.width, surfaces[0].scene.size.height),
             (40.0, 40.0)
@@ -1125,7 +1139,7 @@ mod tests {
         assert_eq!(session.ui().backend().view.render_surfaces().len(), 1);
         assert_eq!(
             session.ui().backend().view.render_surfaces()[0].id,
-            SurfaceId::Preedit
+            PREEDIT_SURFACE
         );
 
         // Font changes reconfigure measurement and resize both windows; the
@@ -1154,7 +1168,7 @@ mod tests {
         let small = session.ui().backend().view.render_surfaces();
         let small_candidate_height = small
             .iter()
-            .find(|surface| surface.id == SurfaceId::Candidates)
+            .find(|surface| surface.id == CANDIDATE_SURFACE)
             .unwrap()
             .scene
             .size
@@ -1176,11 +1190,11 @@ mod tests {
         let large = session.ui().backend().view.render_surfaces();
         let large_preedit = large
             .iter()
-            .find(|surface| surface.id == SurfaceId::Preedit)
+            .find(|surface| surface.id == PREEDIT_SURFACE)
             .unwrap();
         let large_candidate = large
             .iter()
-            .find(|surface| surface.id == SurfaceId::Candidates)
+            .find(|surface| surface.id == CANDIDATE_SURFACE)
             .unwrap();
         assert!(large_preedit.scene.size.height >= 42.0);
         let metrics = session.ui().backend().view.metrics;

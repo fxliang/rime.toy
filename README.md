@@ -2,6 +2,8 @@
 
 rime.toy 的 Rust 重构版本，仅面向 Windows，使用 Rime 输入法引擎。主程序负责输入和引擎，独立 UI 进程负责候选窗，通过 named pipe 通信。
 
+**本项目仍处于试验和实现阶段，不保证旧版本兼容。** 重构或功能调整可能改变配置、通信协议及 Lua/WASM 后端接口；项目优先保持当前实现清晰、简单，不为旧接口长期保留兼容层。更新时应同步使用同一版本的主程序、UI、Lua 脚本、WASM 模块及配套清单和资源；自行开发的后端需同步适配当前接口。已有配置请参照新版示例检查并迁移。
+
 当前支持 WeaselUI 兼容的 `legacy` 后端（DirectComposition / Direct2D / DirectWrite，横排、竖排、竖排文字及全屏布局）、独立的 `win10` 横向候选栏、仿智能 ABC 的 `abc` 后端，以及使用 DirectComposition 支撑的 WinRT XAML Island 的 Windows 11 风格 `eleven` 后端（最低 Windows 10 1903）。host 与 UI 分别使用 TOML 配置，支持字体、主题、方案和应用样式覆盖。
 
 项目仍在迁移中，真实应用、跨 DPI 和桌面交互尚未完成全面验收，TSF 输入服务尚未实现。Lua（mlua）用于受信任本地 UI 脚本，WASM 用于隔离的插件后端。已知兼容问题见[复核报告](docs/legacy-review.md)。
@@ -29,7 +31,7 @@ target/<target>/release/
 └── rime.toy.ui.toml      # UI 配置
 ```
 
-主程序与 UI 必须成套使用。任务仅在配置缺失时复制示例，不覆盖已有设置或根目录运行 EXE。
+主程序、UI 与 `backend/` 中的脚本、模块及资源必须成套更新。任务仅在配置缺失时复制示例，不覆盖已有设置或根目录运行 EXE；手工更新运行目录时，也需同步更新后端文件。
 构建、测试、打包和辅助命令见 [Rust 任务入口](docs/build-validation.md#rust-任务入口)；
 原 `scripts/*.ps1` 保留作兼容入口。
 

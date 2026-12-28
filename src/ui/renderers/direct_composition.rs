@@ -2,21 +2,21 @@
 mod fonts;
 
 use crate::icon::OwnedIcon;
-use crate::protocol::model::{Rect, SchemaIcons};
+use crate::protocol::model::Rect;
 use crate::startup::{self, measure};
 use crate::ui::render::{
-    AntialiasMode, Color as SceneColor, CornerStyle, FontSpec as SceneFontSpec, RenderPresentation,
-    RenderScene, RendererCapabilities as SceneRendererCapabilities, SceneNode, SurfaceId,
-    TextMeasure as SceneTextMeasure, TextMetrics as SceneTextMetrics, UiRenderer,
+    AntialiasMode, Color as SceneColor, CornerStyle, FontSpec as SceneFontSpec, IconResource,
+    RenderPresentation, RenderScene, RendererCapabilities as SceneRendererCapabilities, SceneNode,
+    SurfaceId, TextAlign, TextMetrics as SceneTextMetrics, UiRenderer,
 };
 use crate::ui::renderers::text::{
-    FontFace, FontSlant, Insets, LineSpacing, StatusIcon, TextFlow, TextMetrics, TextWrap,
+    FontFace, FontSlant, Insets, LineSpacing, TextFlow, TextMetrics, TextWrap,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use windows::Win32::Foundation::{
-    D2DERR_RECREATE_TARGET, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    D2DERR_RECREATE_TARGET, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F,
@@ -47,7 +47,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE,
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
     DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_READING_DIRECTION_TOP_TO_BOTTOM, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_READING_DIRECTION_TOP_TO_BOTTOM, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
     DWRITE_UNICODE_RANGE, DWRITE_WORD_WRAPPING_CHARACTER, DWRITE_WORD_WRAPPING_WHOLE_WORD,
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFontCollection, IDWriteTextFormat,
     IDWriteTextFormat1, IDWriteTextLayout,
@@ -72,7 +73,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HWND_TOPMOST, IsWindowVisible,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IsWindowVisible,
     RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
     SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_NCDESTROY, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -88,6 +89,7 @@ enum SurfaceContent<'a> {
 /// DirectComposition surface and Direct2D renderer. Candidate hit testing stays
 /// in scene-local coordinates and is independent of the graphics backend.
 pub(crate) struct DirectCompositionRenderer {
+    environment_wake: Option<(u32, u32)>,
     hwnd: HWND,
     input_position: Rect,
     d3d: ID3D11Device,
@@ -103,8 +105,11 @@ pub(crate) struct DirectCompositionRenderer {
     window_rect: Option<(i32, i32, u32, u32)>,
     dpi: f32,
     fonts: fonts::Resources,
-    schema_icons: SchemaIcons,
-    icons: RefCell<HashMap<StatusIcon, ID2D1Bitmap1>>,
+    icon_resources: HashMap<String, IconResource>,
+    icons: RefCell<HashMap<String, ID2D1Bitmap1>>,
+    surfaces: HashMap<SurfaceId, Box<DirectCompositionRenderer>>,
+    #[cfg(test)]
+    suppress_show: bool,
 }
 
 fn legacy_font_faces(font: &SceneFontSpec) -> Vec<FontFace> {
@@ -116,23 +121,33 @@ fn legacy_font_faces(font: &SceneFontSpec) -> Vec<FontFace> {
             ..Default::default()
         }]
     } else {
-        font.faces
+        let mut faces: Vec<_> = font
+            .faces
             .iter()
             .map(|face| FontFace {
                 family: face.family.clone(),
                 first: face.first,
                 last: face.last,
-                weight: face.weight,
+                weight: Some(face.weight.unwrap_or(font.weight)),
                 slant: if face.oblique {
                     Some(FontSlant::Oblique)
                 } else if face.italic {
+                    Some(FontSlant::Italic)
+                } else if font.italic {
                     Some(FontSlant::Italic)
                 } else {
                     None
                 },
                 stretch: face.stretch,
             })
-            .collect()
+            .collect();
+        faces.push(FontFace {
+            family: font.family.clone(),
+            weight: Some(font.weight),
+            slant: font.italic.then_some(FontSlant::Italic),
+            ..Default::default()
+        });
+        faces
     }
 }
 
@@ -142,6 +157,11 @@ impl DirectCompositionRenderer {
     }
     pub fn watch_settings(&self, thread: u32, message: u32) -> windows::core::Result<()> {
         crate::ui::theme::watch_settings(self.hwnd, thread, message)
+    }
+    pub fn watch_environment(&mut self, thread: u32, wake: u32) -> windows::core::Result<()> {
+        crate::ui::environment::watch(self.hwnd, thread, wake)?;
+        self.environment_wake = Some((thread, wake));
+        Ok(())
     }
 
     pub fn new() -> windows::core::Result<Self> {
@@ -200,10 +220,12 @@ impl DirectCompositionRenderer {
             measure("ui.dcomp.commit", || dcomp.Commit())?;
         }
         unsafe { SetWindowSubclass(hwnd, Some(window_proc), 6, 6) }.ok()?;
+        super::input::register_surface(hwnd, SurfaceId::Main);
         let dwrite: IDWriteFactory = measure("ui.dwrite.factory", || unsafe {
             DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
         })?;
         Ok(Self {
+            environment_wake: None,
             fonts: fonts::Resources::default(),
             hwnd,
             input_position: Rect::default(),
@@ -219,8 +241,11 @@ impl DirectCompositionRenderer {
             origin: (0.0, 0.0),
             window_rect: None,
             dpi: 96.0,
-            schema_icons: SchemaIcons::default(),
+            icon_resources: HashMap::new(),
             icons: RefCell::default(),
+            surfaces: HashMap::new(),
+            #[cfg(test)]
+            suppress_show: false,
         })
     }
 
@@ -329,7 +354,13 @@ impl DirectCompositionRenderer {
         presentation: RenderPresentation,
         content: SurfaceContent<'_>,
     ) -> Result<(), Error> {
-        self.input_position = presentation.input_position;
+        self.set_input_position(presentation.input_position);
+        if let Some(scale) = presentation.scale {
+            self.dpi = scale * 96.0;
+            unsafe {
+                self.d2d.SetDpi(self.dpi, self.dpi);
+            }
+        }
         let first_surface = self.swap_chain.is_none();
         let _first_frame = first_surface.then(|| startup::span("ui.first_frame"));
         let scale = self.dpi / 96.0;
@@ -360,7 +391,9 @@ impl DirectCompositionRenderer {
                 cbSize: size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            let (x, y) = if presentation.fullscreen {
+            let (x, y) = if let Some(origin) = presentation.explicit_origin {
+                origin
+            } else if presentation.fullscreen {
                 let work = self.work_area();
                 (work.x as i32, work.y as i32)
             } else if GetMonitorInfoW(monitor, &mut info).as_bool() {
@@ -386,7 +419,7 @@ impl DirectCompositionRenderer {
             let rect = (x, y, desired_size.0, desired_size.1);
             if self.window_rect != Some(rect) {
                 startup::event(format_args!(
-                    "UI WINDOW POS backend=legacy old={:?} new={rect:?}",
+                    "UI WINDOW POS renderer=direct_composition old={:?} new={rect:?}",
                     self.window_rect
                 ));
                 SetWindowPos(
@@ -431,7 +464,11 @@ impl DirectCompositionRenderer {
         }
         // A re-shown panel must never flash its previous position or content.
         unsafe {
-            if !IsWindowVisible(self.hwnd).as_bool() {
+            #[cfg(test)]
+            let show = !self.suppress_show;
+            #[cfg(not(test))]
+            let show = true;
+            if show && !IsWindowVisible(self.hwnd).as_bool() {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNA);
             }
         }
@@ -503,16 +540,22 @@ impl DirectCompositionRenderer {
         draw_shadow(&self.d2d, rect, radius, blur, offset, color, corner_style)
     }
 
-    fn draw_status_icon(
+    fn draw_icon_resource(
         &self,
-        icon: StatusIcon,
+        resource: &str,
         rect: Rect,
         opacity: f32,
     ) -> windows::core::Result<()> {
         let mut cache = self.icons.borrow_mut();
-        if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(icon) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(resource.into()) {
             let pixels = (rect.width * self.dpi / 96.0).round() as u32;
-            let source = icon_source(icon, &self.schema_icons, pixels)?;
+            let resource = self.icon_resources.get(resource).ok_or_else(|| {
+                Error::new(
+                    windows::core::HRESULT(0x80004001u32 as i32),
+                    "unregistered icon resource",
+                )
+            })?;
+            let source = icon_source(resource, pixels)?;
             entry.insert(unsafe { self.d2d.CreateBitmapFromWicBitmap(&source, None)? });
         }
         let dest = D2D_RECT_F {
@@ -523,7 +566,7 @@ impl DirectCompositionRenderer {
         };
         unsafe {
             self.d2d.DrawBitmap(
-                &cache[&icon],
+                &cache[resource],
                 Some(&dest),
                 opacity,
                 D2D1_INTERPOLATION_MODE_LINEAR,
@@ -615,10 +658,18 @@ impl DirectCompositionRenderer {
                 let layout = self.text_layout(
                     text,
                     &faces,
-                    font.point_size,
+                    font.point_size * 96.0 / 72.0,
                     flow,
                     (bounds.width, bounds.height),
                 )?;
+                super::hwnd_direct2d::apply_font_faces(&layout, text, font)?;
+                unsafe {
+                    layout.SetTextAlignment(match font.align {
+                        TextAlign::Leading => DWRITE_TEXT_ALIGNMENT_LEADING,
+                        TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                        TextAlign::Trailing => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                    })?;
+                }
                 if color.alpha != 0 {
                     unsafe {
                         brush.SetColor(&to_d2d_scene_color(*color));
@@ -669,22 +720,7 @@ impl DirectCompositionRenderer {
                 rect: bounds,
                 resource,
                 opacity,
-            } => {
-                let icon = match resource.strip_prefix("status:") {
-                    Some("Chinese") => StatusIcon::Chinese,
-                    Some("Ascii") => StatusIcon::Ascii,
-                    Some("Full") => StatusIcon::Full,
-                    Some("Half") => StatusIcon::Half,
-                    Some("Reload") => StatusIcon::Reload,
-                    _ => {
-                        return Err(Error::new(
-                            windows::core::HRESULT(0x80004001u32 as i32),
-                            "legacy scene renderer does not resolve this image resource",
-                        ));
-                    }
-                };
-                self.draw_status_icon(icon, *bounds, *opacity)
-            }
+            } => self.draw_icon_resource(resource, *bounds, *opacity),
         }
     }
 
@@ -920,42 +956,57 @@ fn continuous_corner_path(
     Ok(path)
 }
 
-fn icon_source(
-    icon: StatusIcon,
-    schema: &SchemaIcons,
+pub(super) fn icon_source(
+    resource: &IconResource,
     pixels: u32,
 ) -> windows::core::Result<IWICBitmapSource> {
-    let (path, fallback): (_, &[u8]) = match icon {
-        StatusIcon::Chinese => (
-            schema.chinese.as_deref(),
-            include_bytes!("../../../resource/zh.ico"),
-        ),
-        StatusIcon::Ascii => (
-            schema.ascii.as_deref(),
-            include_bytes!("../../../resource/en.ico"),
-        ),
-        StatusIcon::Full => (
-            schema.full.as_deref(),
-            include_bytes!("../../../resource/full.ico"),
-        ),
-        StatusIcon::Half => (
-            schema.half.as_deref(),
-            include_bytes!("../../../resource/half.ico"),
-        ),
-        StatusIcon::Reload => (None, include_bytes!("../../../resource/reload.ico")),
-    };
     let factory: IWICImagingFactory =
         unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    if let Some(path) = &resource.path {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let decoded = (|| unsafe {
+            use windows::Win32::{
+                Foundation::GENERIC_READ, Graphics::Imaging::WICDecodeMetadataCacheOnLoad,
+            };
+            let decoder = factory.CreateDecoderFromFilename(
+                PCWSTR(wide.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnLoad,
+            )?;
+            let frame = decoder.GetFrame(0)?;
+            let mut width = 0;
+            let mut height = 0;
+            frame.GetSize(&mut width, &mut height)?;
+            if width > 4096 || height > 4096 {
+                return Err(Error::new(
+                    windows::Win32::Foundation::E_INVALIDARG,
+                    "image exceeds pixel limit",
+                ));
+            }
+            WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
+        })();
+        if let Ok(source) = decoded {
+            return Ok(source);
+        }
+        if resource.fallback.is_empty() {
+            return decoded;
+        }
+    }
     let decode = |handle: OwnedIcon| unsafe {
         let bitmap = factory.CreateBitmapFromHICON(handle.0)?;
         WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &bitmap)
     };
-    if let Some(handle) = path.and_then(|path| OwnedIcon::from_file(path, pixels))
+    if let Some(handle) = resource
+        .path
+        .as_deref()
+        .and_then(|path| OwnedIcon::from_file(path, pixels))
         && let Ok(source) = decode(handle)
     {
         return Ok(source);
     }
-    decode(OwnedIcon::from_ico(fallback, pixels)?)
+    decode(OwnedIcon::from_ico(resource.fallback, pixels)?)
 }
 
 fn caret_rect(
@@ -1229,6 +1280,24 @@ fn measure_layout(layout: IDWriteTextLayout, flow: TextFlow) -> windows::core::R
 impl UiRenderer for DirectCompositionRenderer {
     type Error = Error;
 
+    fn surface_capabilities(&self) -> crate::ui::render::SurfaceCapabilities {
+        crate::ui::render::SurfaceCapabilities {
+            max_surfaces: 8,
+            explicit_origin: true,
+        }
+    }
+    fn surface_ids(&self) -> Vec<SurfaceId> {
+        std::iter::once(SurfaceId::Main)
+            .chain(self.surfaces.keys().copied())
+            .collect()
+    }
+    fn retain_surfaces(&mut self, visible: &[SurfaceId]) -> Result<(), Self::Error> {
+        if !visible.contains(&SurfaceId::Main) {
+            self.set_visible(false)?;
+        }
+        self.surfaces.retain(|id, _| visible.contains(id));
+        Ok(())
+    }
     fn capabilities(&self) -> SceneRendererCapabilities {
         SceneRendererCapabilities {
             acrylic_background: false,
@@ -1239,21 +1308,53 @@ impl UiRenderer for DirectCompositionRenderer {
             shadows: true,
             images: true,
             clipping: true,
+            transparent_surfaces: true,
+            explicit_line_spacing: true,
+            custom_font_fallback: true,
         }
     }
 
-    fn measure_text(&self, request: &SceneTextMeasure) -> Result<SceneTextMetrics, Self::Error> {
+    fn measure_layout(
+        &self,
+        request: &crate::ui::render::TextLayoutRequest,
+    ) -> Result<SceneTextMetrics, Self::Error> {
+        request
+            .validate(self.capabilities())
+            .map_err(|message| Error::new(windows::Win32::Foundation::E_INVALIDARG, message))?;
         let faces = legacy_font_faces(&request.font);
         let flow = TextFlow {
-            wrap: request
-                .max_width
-                .map(TextWrap::WholeWord)
-                .unwrap_or(TextWrap::None),
+            vertical: request.flow.vertical,
+            left_to_right: request.flow.left_to_right,
+            wrap: match request.flow.wrap {
+                crate::ui::render::TextWrapMode::Character(limit) => TextWrap::Character(limit),
+                crate::ui::render::TextWrapMode::WholeWord(limit) => TextWrap::WholeWord(limit),
+                crate::ui::render::TextWrapMode::None => request
+                    .max_width
+                    .map(TextWrap::WholeWord)
+                    .unwrap_or(TextWrap::None),
+            },
+            spacing: request
+                .line_spacing
+                .map(|spacing| LineSpacing::Explicit {
+                    height: spacing.height,
+                    baseline: spacing.baseline,
+                })
+                .unwrap_or_default(),
             ..Default::default()
         };
-        let bounds = (request.max_width.unwrap_or(65536.0), 65536.0);
-        let layout =
-            self.text_layout(&request.text, &faces, request.font.point_size, flow, bounds)?;
+        let width = match flow.wrap {
+            TextWrap::Character(v) | TextWrap::WholeWord(v) => v,
+            _ => request.max_width.unwrap_or(65536.0),
+        };
+        let bounds = (width, 65536.0);
+        let layout = self.text_layout(
+            &request.text,
+            &faces,
+            request.font.point_size * 96.0 / 72.0,
+            flow,
+            bounds,
+        )?;
+        super::hwnd_direct2d::apply_font_faces(&layout, &request.text, &request.font)?;
         let metrics = measure_layout(layout, flow)?;
         Ok(SceneTextMetrics {
             width: metrics.extent.0,
@@ -1268,11 +1369,36 @@ impl UiRenderer for DirectCompositionRenderer {
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
+        scene
+            .validate(self.capabilities())
+            .map_err(|message| Error::new(windows::Win32::Foundation::E_INVALIDARG, message))?;
         if surface != SurfaceId::Main {
-            return Err(Error::new(
-                windows::Win32::Foundation::E_INVALIDARG,
-                "DirectComposition renderer only supports the main surface",
-            ));
+            if !self.surfaces.contains_key(&surface) {
+                if self.surfaces.len() >= 8 {
+                    return Err(Error::new(
+                        windows::Win32::Foundation::E_INVALIDARG,
+                        "renderer surface count exceeded",
+                    ));
+                }
+                let mut child = Box::new(Self::new()?);
+                if let Some((thread, wake)) = self.environment_wake {
+                    child.watch_environment(thread, wake)?;
+                }
+                child.configure_icon_resources(self.icon_resources.clone());
+                #[cfg(test)]
+                let child = {
+                    let mut child = child;
+                    child.suppress_show = self.suppress_show;
+                    child
+                };
+                super::input::register_surface(child.hwnd, surface);
+                self.surfaces.insert(surface, child);
+            }
+            return self
+                .surfaces
+                .get_mut(&surface)
+                .unwrap()
+                .present_surface(presentation, SurfaceContent::Scene(scene));
         }
         self.present_surface(presentation, SurfaceContent::Scene(scene))
     }
@@ -1283,20 +1409,16 @@ impl UiRenderer for DirectCompositionRenderer {
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> Result<(), Self::Error> {
-        if surface != SurfaceId::Main {
-            return Err(Error::new(
-                windows::Win32::Foundation::E_INVALIDARG,
-                "DirectComposition renderer only supports the main surface",
-            ));
-        }
         // A local repaint may change the frame size (hover/press decoration),
         // so it shares the resize/placement path; unchanged rects skip SetWindowPos.
-        self.present_surface(presentation, SurfaceContent::Scene(scene))
+        self.present(surface, scene, presentation)
     }
 
     fn hide(&mut self, surface: SurfaceId) -> Result<(), Self::Error> {
         if surface == SurfaceId::Main {
             self.set_visible(false)?;
+        } else if let Some(child) = self.surfaces.get_mut(&surface) {
+            child.set_visible(false)?;
         }
         Ok(())
     }
@@ -1337,19 +1459,46 @@ fn is_device_lost(code: windows::core::HRESULT) -> bool {
 }
 
 impl DirectCompositionRenderer {
+    #[cfg(test)]
+    pub(crate) fn set_suppress_show(&mut self, suppress: bool) {
+        self.suppress_show = suppress;
+    }
+    #[cfg(test)]
+    pub(crate) fn surface_hwnd(&self, surface: SurfaceId) -> Option<HWND> {
+        if surface == SurfaceId::Main {
+            Some(self.hwnd)
+        } else {
+            self.surfaces.get(&surface).map(|child| child.hwnd)
+        }
+    }
+    pub(crate) fn surface_origin(&self, surface: SurfaceId) -> Option<(i32, i32)> {
+        let renderer = if surface == SurfaceId::Main {
+            self
+        } else {
+            self.surfaces.get(&surface)?
+        };
+        renderer
+            .window_rect
+            .map(|_| (renderer.origin.0 as i32, renderer.origin.1 as i32))
+    }
+    pub(crate) fn surface_scale(&self, surface: SurfaceId) -> Option<f32> {
+        if surface == SurfaceId::Main {
+            Some(self.scale())
+        } else {
+            self.surfaces.get(&surface).map(|child| child.scale())
+        }
+    }
     pub(crate) fn configure_fonts(&mut self, files: &[std::path::PathBuf]) -> std::io::Result<()> {
         self.fonts.configure(&self.dwrite, files)
     }
-    pub(crate) fn set_schema_icons(&mut self, icons: &SchemaIcons) {
-        if self.schema_icons != *icons {
+    pub(crate) fn configure_icon_resources(&mut self, resources: HashMap<String, IconResource>) {
+        if self.icon_resources != resources {
             self.icons.get_mut().clear();
-            self.schema_icons.clone_from(icons);
+            for child in self.surfaces.values_mut() {
+                child.configure_icon_resources(resources.clone());
+            }
+            self.icon_resources = resources;
         }
-    }
-    pub(crate) fn pointer_position(&self) -> Option<(f32, f32)> {
-        let mut point = POINT::default();
-        unsafe { GetCursorPos(&mut point) }.ok()?;
-        Some((point.x as f32, point.y as f32))
     }
     pub(crate) fn measure_text(
         &self,
@@ -1470,8 +1619,84 @@ unsafe extern "system" fn window_proc(
             return result;
         }
         if msg == WM_NCDESTROY {
+            super::input::unregister_surface(hwnd);
             let _ = windows::Win32::UI::Shell::RemoveWindowSubclass(hwnd, Some(window_proc), wake);
         }
         DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::render::Size;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    #[test]
+    fn registered_icon_keys_are_opaque_and_propagate_to_surfaces() -> windows::core::Result<()> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+        let _apartment = Apartment;
+        let mut renderer = DirectCompositionRenderer::new()?;
+        renderer.set_suppress_show(true);
+        renderer.configure_icon_resources(HashMap::from([(
+            "toolbar/tool".into(),
+            IconResource {
+                path: Some("nonexistent-test-icon.ico".into()),
+                fallback: include_bytes!("../../../resource/en.ico"),
+                revision: 0,
+            },
+        )]));
+        let scene = RenderScene {
+            size: Size {
+                width: 24.0,
+                height: 24.0,
+            },
+            nodes: vec![SceneNode::Image {
+                rect: Rect {
+                    x: 4.0,
+                    y: 4.0,
+                    width: 16.0,
+                    height: 16.0,
+                },
+                resource: "toolbar/tool".into(),
+                opacity: 1.0,
+            }],
+            ..Default::default()
+        };
+        let presentation = RenderPresentation {
+            size: (24.0, 24.0),
+            explicit_origin: Some((100, 100)),
+            ..Default::default()
+        };
+        let id = SurfaceId::Custom(17);
+        renderer.present(id, &scene, presentation)?;
+        assert!(
+            renderer.surfaces[&id]
+                .icons
+                .borrow()
+                .contains_key("toolbar/tool")
+        );
+        let mut updated = renderer.icon_resources.clone();
+        updated.get_mut("toolbar/tool").unwrap().revision = 1;
+        renderer.configure_icon_resources(updated);
+        assert!(renderer.surfaces[&id].icons.borrow().is_empty());
+        renderer.present(id, &scene, presentation)?;
+        assert!(!renderer.surfaces[&id].icons.borrow().is_empty());
+        renderer.configure_icon_resources(HashMap::new());
+        assert!(renderer.surfaces[&id].icons.borrow().is_empty());
+        assert!(renderer.present(id, &scene, presentation).is_err());
+        renderer.retain_surfaces(&[])?;
+        assert!(!renderer.surfaces.contains_key(&id));
+        Ok(())
     }
 }

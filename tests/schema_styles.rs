@@ -4,12 +4,12 @@ use rime_toy::host::controller::AppHost;
 use rime_toy::protocol::{model::Rect, rime::RimeRequest};
 use rime_toy::rime::{LocalRimePort, RimeEngine};
 use rime_toy::transport::local::local_ui_link;
-use rime_toy::ui::UiSession;
 use rime_toy::ui::backends::legacy::{
     CompositionLayout, LegacyBackend, LegacyLayoutServices, TextFlow, TextMetrics,
     settings::FontFace,
 };
 use rime_toy::ui::config::UiConfig;
+use rime_toy::ui::{UiBackend, UiSession};
 use std::{convert::Infallible, fs, path::PathBuf};
 
 struct Fixture(PathBuf);
@@ -40,10 +40,6 @@ impl LegacyLayoutServices for InvisibleHost {
         (0., 0.)
     }
     fn set_input_position(&mut self, _: Rect) {}
-    fn set_visible(&mut self, visible: bool) -> Result<(), Infallible> {
-        assert!(!visible);
-        Ok(())
-    }
 }
 
 #[test]
@@ -107,6 +103,7 @@ fn real_schema_switches_select_ui_overrides_and_reload_without_engine_changes() 
         host.publish_model().unwrap();
         session.flush_ui().unwrap();
         assert_eq!(session.ui().model(), host.model());
+        assert!(session.ui().backend().render_scene().is_none());
         let style = session.ui().backend().style();
         let (size, layout) = if id == "style_alpha" {
             (32., CompositionLayout::Horizontal)

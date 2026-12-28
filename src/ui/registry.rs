@@ -41,6 +41,8 @@ pub struct Manifest {
     pub runtime: String,
     #[serde(default)]
     pub settings: Vec<SettingsField>,
+    #[serde(default)]
+    pub resources: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +52,54 @@ pub struct Plugin {
 }
 
 impl Plugin {
+    pub fn resources(
+        &self,
+    ) -> io::Result<std::collections::HashMap<String, crate::ui::render::IconResource>> {
+        if self.manifest.resources.len() > 32 {
+            return Err(invalid("too many plugin image resources"));
+        }
+        let root = self
+            .module
+            .ancestors()
+            .nth(Path::new(&self.manifest.module).components().count())
+            .ok_or_else(|| invalid("missing plugin root"))?
+            .canonicalize()?;
+        self.manifest
+            .resources
+            .iter()
+            .map(|(key, relative)| {
+                if key.is_empty()
+                    || key.len() > 128
+                    || key.starts_with("status:")
+                    || key.contains('\0')
+                {
+                    return Err(invalid("invalid image resource key"));
+                }
+                let path = Path::new(relative);
+                if path
+                    .components()
+                    .any(|c| !matches!(c, Component::Normal(_)))
+                {
+                    return Err(invalid("image resource must be package-relative"));
+                }
+                let path = root.join(path).canonicalize()?;
+                if !path.starts_with(&root)
+                    || !path.is_file()
+                    || fs::metadata(&path)?.len() > 8 * 1024 * 1024
+                {
+                    return Err(invalid("image resource escapes package or exceeds limits"));
+                }
+                Ok((
+                    key.clone(),
+                    crate::ui::render::IconResource {
+                        path: Some(path),
+                        fallback: &[],
+                        revision: 0,
+                    },
+                ))
+            })
+            .collect()
+    }
     pub fn id(&self) -> String {
         format!("{}:{}", self.manifest.runtime, self.manifest.id)
     }
@@ -246,8 +296,10 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
     {
         return Err(invalid("invalid or oversized backend module path"));
     }
-    if manifest.runtime == "wasm" && manifest.abi_version != rime_toy_ui_sdk::ABI_VERSION {
-        return Err(invalid("unsupported WASM ABI"));
+    if manifest.abi_version != rime_toy_ui_sdk::ABI_VERSION {
+        return Err(invalid(
+            "unsupported backend ABI; update host, UI and plugins together",
+        ));
     }
     let mut keys = BTreeSet::new();
     if manifest.settings.len() > 64 {
@@ -334,6 +386,39 @@ mod tests {
     const MANIFEST: &str = include_str!("../../examples/wasm-backends/horizontal/backend.toml");
 
     #[test]
+    fn image_resources_are_explicit_bounded_and_package_relative() {
+        let fixture = Fixture::new();
+        let path = fixture.package("images", MANIFEST, b"");
+        fs::write(
+            path.join("image.ico"),
+            include_bytes!("../../resource/en.ico"),
+        )
+        .unwrap();
+        let mut plugin = Registry::discover(&fixture.config())
+            .unwrap()
+            .plugin("wasm:example.horizontal")
+            .unwrap();
+        plugin
+            .manifest
+            .resources
+            .insert("toolbar".into(), "image.ico".into());
+        assert!(
+            plugin.resources().unwrap()["toolbar"]
+                .path
+                .as_ref()
+                .unwrap()
+                .ends_with("image.ico")
+        );
+        for invalid in ["../image.ico", "/outside.ico", "C:\\outside.ico"] {
+            plugin
+                .manifest
+                .resources
+                .insert("toolbar".into(), invalid.into());
+            assert!(plugin.resources().is_err());
+        }
+    }
+
+    #[test]
     fn discovers_without_executing_and_rejects_duplicates_abi_and_escaped_paths() {
         let fixture = Fixture::new();
         fixture.package("first", MANIFEST, b"not executable WASM");
@@ -350,7 +435,7 @@ mod tests {
         for (name, manifest) in [
             (
                 "bad-abi",
-                MANIFEST.replace("abi_version = 1", "abi_version = 99"),
+                MANIFEST.replace("abi_version = 2", "abi_version = 99"),
             ),
             (
                 "escape",
