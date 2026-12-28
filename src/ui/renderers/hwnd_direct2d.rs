@@ -52,6 +52,8 @@ pub(crate) struct HwndDirect2DRenderer {
     repaint: u32,
     #[cfg(test)]
     suppress_show: bool,
+    #[cfg(test)]
+    next_present_error: Option<windows::core::HRESULT>,
 }
 
 impl HwndDirect2DRenderer {
@@ -160,6 +162,8 @@ impl HwndDirect2DRenderer {
                 repaint,
                 #[cfg(test)]
                 suppress_show: false,
+                #[cfg(test)]
+                next_present_error: None,
             })
         }
     }
@@ -263,6 +267,10 @@ impl HwndDirect2DRenderer {
         scene: &RenderScene,
         presentation: crate::ui::render::RenderPresentation,
     ) -> windows::core::Result<()> {
+        #[cfg(test)]
+        if let Some(code) = self.next_present_error.take() {
+            return Err(windows::core::Error::from_hresult(code));
+        }
         self.ensure_surface(surface_id)?;
         let (anchor_scale, work) = self.environment(presentation.input_position)?;
         let scale = presentation.scale.unwrap_or(anchor_scale);
@@ -798,6 +806,10 @@ impl HwndDirect2DRenderer {
 impl HwndDirect2DRenderer {
     pub(crate) fn set_suppress_show(&mut self, value: bool) {
         self.suppress_show = value;
+    }
+    #[cfg(test)]
+    pub(crate) fn fail_next_present(&mut self, code: windows::core::HRESULT) {
+        self.next_present_error = Some(code);
     }
 
     pub(crate) fn hwnd(&self) -> HWND {

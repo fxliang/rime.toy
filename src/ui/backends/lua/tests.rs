@@ -44,6 +44,48 @@ fn abc_using(patch: JsonValue, environment: EnvironmentFn) -> Result<LuaBackend,
     let settings = plugin.settings(&patch)?;
     LuaBackend::new(plugin, settings, Rc::new(TestServices), environment)
 }
+#[test]
+fn unavailable_desktop_environment_can_retry_without_faulting_plugin() -> Result<(), Error> {
+    let unavailable = Rc::new(std::cell::Cell::new(false));
+    let state = unavailable.clone();
+    let normal = environment();
+    let backend = abc_using(
+        json!({}),
+        Rc::new(move |reference| {
+            if state.get() {
+                Err("desktop temporarily unavailable".into())
+            } else {
+                normal(reference)
+            }
+        }),
+    )?;
+    let mut model = UiModel::default();
+    model.revision = 1;
+    model.context.preedit.value = "ni".into();
+    model.context.candidates.push(Candidate {
+        text: "你".into(),
+        ..Default::default()
+    });
+    let mut controller = crate::ui::controller::UiController::new(backend);
+    controller.stage_model(model.clone());
+    controller.flush()?;
+    assert_eq!(controller.backend().render_surfaces().len(), 2);
+    unavailable.set(true);
+    model.revision += 1;
+    controller.stage_model(model.clone());
+    assert!(controller.flush().is_err());
+    assert!(controller.needs_refresh());
+    assert!(controller.backend().render_surfaces().is_empty());
+    assert!(!controller.backend_mut().take_recovery_request());
+    unavailable.set(false);
+    controller.flush()?;
+    assert!(!controller.needs_refresh());
+    assert_eq!(controller.model().revision, model.revision);
+    assert_eq!(controller.backend().name(), "lua:abc.lua");
+    assert_eq!(controller.backend().render_surfaces().len(), 2);
+    assert!(!controller.backend_mut().take_recovery_request());
+    Ok(())
+}
 fn output(id: u16, width: f32) -> SceneOutput {
     SceneOutput {
         surfaces: vec![RenderSurface {

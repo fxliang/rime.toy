@@ -121,7 +121,7 @@ CI 使用 xtask，PowerShell 入口提供相应的 build/test/package、WASM 和
 | 范围 | 实际结果 |
 | --- | --- |
 | Windows 完整测试 | x86/x64 `xtask test --features lua-ui --all-targets` 各 211 项库测试通过、7 项忽略，另有 3 项真实 librime 集成测试通过 |
-| UI-only 与公共契约 | x64 `lua-ui` 库测试 181 项通过、6 项忽略；graphics 5 项通过，SDK 编译及 doc-test 通过 |
+| UI-only 与公共契约 | x86/x64 `lua-ui` 库测试各 183 项通过、6 项忽略，含桌面环境暂不可用和瞬时呈现错误重试；graphics 5 项通过，SDK 编译及 doc-test 通过 |
 | WASM | 当前 SDK/示例经 WSL build-std 重编译；x86/x64 xtask、x64 PowerShell 真实模块回归通过，覆盖 HWND Direct2D 和 DirectComposition |
 | 协议与独立 UI | x86/x64 transport、独立 Release UI 启动/重载/带候选切换/退出及双向跨位数通信通过；x64 PowerShell 协议入口通过 |
 | 构建 | x64 host/UI、x86 UI Release 构建通过；x64 发布别名、模块与清单已逐字节核对 |

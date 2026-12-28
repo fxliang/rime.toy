@@ -126,8 +126,21 @@ impl LuaBackend {
         if self.faulted {
             return Err("Lua backend faulted; reload or switch backend".into());
         }
+        // Secure-desktop transitions can temporarily deny cursor/monitor
+        // queries. They are platform failures, not a broken script: leave the
+        // controller dirty so the next refresh can retry the selected backend.
+        self.environment_snapshot = match (self.environment_provider)(self.model.input_position) {
+            Ok(environment) => environment,
+            Err(error) => {
+                self.surfaces.clear();
+                crate::startup::event(format_args!(
+                    "UI ENVIRONMENT UNAVAILABLE backend={} retryable=true error={error}",
+                    self.id
+                ));
+                return Err(error.into());
+            }
+        };
         let result = (|| {
-            self.environment_snapshot = (self.environment_provider)(self.model.input_position)?;
             let mut value = self
                 .runtime
                 .render(&self.request_model()?, &self.request_context()?)?;

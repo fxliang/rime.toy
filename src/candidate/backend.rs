@@ -59,6 +59,20 @@ pub(super) enum PluginRenderer {
 #[cfg(all(test, feature = "lua-ui"))]
 type LuaRenderer = PluginRenderer;
 
+fn transient_presentation_error(error: &windows::core::Error) -> bool {
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+    };
+    matches!(
+        error.code(),
+        E_ACCESSDENIED
+            | D2DERR_RECREATE_TARGET
+            | DXGI_ERROR_DEVICE_REMOVED
+            | DXGI_ERROR_DEVICE_RESET
+            | DXGI_ERROR_NOT_CURRENTLY_AVAILABLE
+    )
+}
+
 impl PluginRenderer {
     #[cfg(test)]
     fn suppress_show(&self) {
@@ -165,12 +179,19 @@ impl PluginRenderer {
                 .map_err(|message| windows::core::Error::new(E_FAIL, message))?,
         )
         .map_err(|message| windows::core::Error::new(E_FAIL, message))?;
-        match self {
+        let result = match self {
             Self::Hwnd(renderer) => sync_surfaces(&mut *renderer.borrow_mut(), surfaces, repaint),
             Self::Composition(renderer) => {
                 sync_surfaces(&mut *renderer.borrow_mut(), surfaces, repaint)
             }
+        };
+        if let Err(error) = &result {
+            crate::startup::event(format_args!(
+                "UI PLUGIN PRESENTATION ERROR retryable={} error={error}",
+                transient_presentation_error(error)
+            ));
         }
+        result
     }
 
     fn hide_all(&self) {
@@ -602,8 +623,10 @@ impl UiBackend for Backend {
                 }
                 let surfaces = view.render_surfaces();
                 let result = renderer.sync(surfaces, false);
-                if result.is_err() {
-                    view.presentation_failed();
+                if let Err(error) = &result {
+                    if !transient_presentation_error(error) {
+                        view.presentation_failed();
+                    }
                     renderer.hide_all();
                 }
                 result
@@ -626,8 +649,10 @@ impl UiBackend for Backend {
                 *scale = view.environment_scale();
                 let surfaces = view.render_surfaces();
                 let result = renderer.sync(surfaces, false);
-                if result.is_err() {
-                    view.presentation_failed();
+                if let Err(error) = &result {
+                    if !transient_presentation_error(error) {
+                        view.presentation_failed();
+                    }
                     renderer.hide_all();
                 }
                 result
@@ -667,8 +692,10 @@ impl UiBackend for Backend {
             Self::Wasm { view, renderer, .. } => {
                 let surfaces = view.render_surfaces();
                 let result = renderer.sync(surfaces, true);
-                if result.is_err() {
-                    view.presentation_failed();
+                if let Err(error) = &result {
+                    if !transient_presentation_error(error) {
+                        view.presentation_failed();
+                    }
                     renderer.hide_all();
                 }
                 result
@@ -677,8 +704,10 @@ impl UiBackend for Backend {
             Self::Lua { view, renderer, .. } => {
                 let surfaces = view.render_surfaces();
                 let result = renderer.sync(surfaces, true);
-                if result.is_err() {
-                    view.presentation_failed();
+                if let Err(error) = &result {
+                    if !transient_presentation_error(error) {
+                        view.presentation_failed();
+                    }
                     renderer.hide_all();
                 }
                 result
@@ -873,6 +902,105 @@ mod tests {
         assert!((a.width - b.width).abs() < 1.0, "{a:?} {b:?}");
         assert!((a.height - b.height).abs() < 1.0, "{a:?} {b:?}");
         assert!((a.baseline - b.baseline).abs() < 1.0, "{a:?} {b:?}");
+        Ok(())
+    }
+
+    #[cfg(feature = "lua-ui")]
+    #[test]
+    fn transient_presentation_failure_retries_selected_plugin_without_fallback()
+    -> Result<(), Box<dyn std::error::Error>> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                unsafe { CoUninitialize() };
+            }
+        }
+        let _com = Com;
+        let plugin = crate::ui::registry::Plugin {
+            manifest: toml::from_str(include_str!(
+                "../../examples/lua-backends/abc.lua/backend.toml"
+            ))?,
+            module: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("examples/lua-backends/abc.lua/backend.lua"),
+        };
+        let settings = plugin.settings(&serde_json::json!({}))?;
+        let backend = Backend::create(BackendConfig::Lua { plugin, settings })?;
+        if let Backend::Lua { renderer, .. } = &backend {
+            renderer.suppress_show();
+        }
+        let mut controller = crate::UiController::new(backend);
+        let mut model = UiModel {
+            revision: 1,
+            input_position: Some(Rect {
+                x: 100.0,
+                y: 100.0,
+                width: 1.0,
+                height: 20.0,
+            }),
+            ..Default::default()
+        };
+        model.context.preedit.value = "ni".into();
+        model
+            .context
+            .candidates
+            .push(crate::protocol::model::Candidate {
+                text: "你".into(),
+                ..Default::default()
+            });
+        controller.stage_model(model.clone());
+        controller.flush()?;
+        use windows::Win32::Graphics::Dxgi::{
+            DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+        };
+        for code in [
+            E_ACCESSDENIED,
+            D2DERR_RECREATE_TARGET,
+            DXGI_ERROR_DEVICE_REMOVED,
+            DXGI_ERROR_DEVICE_RESET,
+            DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+        ] {
+            for repaint in [false, true] {
+                if let Backend::Lua {
+                    renderer: PluginRenderer::Hwnd(renderer),
+                    ..
+                } = controller.backend_mut()
+                {
+                    renderer.borrow_mut().fail_next_present(code);
+                } else {
+                    unreachable!();
+                }
+                if repaint {
+                    controller.request_repaint();
+                } else {
+                    controller.mark_dirty();
+                }
+                assert_eq!(controller.flush().unwrap_err().code(), code);
+                assert!(controller.needs_refresh());
+                if let Backend::Lua { view, .. } = controller.backend_mut() {
+                    assert!(!view.take_recovery_request(), "{code:?}");
+                }
+                controller.flush()?;
+                assert!(!controller.needs_refresh());
+                assert_eq!(controller.backend().name(), "lua:abc.lua");
+                assert_eq!(controller.backend().render_surfaces().len(), 2);
+                assert_eq!(controller.model().revision, model.revision);
+            }
+        }
+        // Non-transient presentation errors still request the existing fallback.
+        if let Backend::Lua {
+            renderer: PluginRenderer::Hwnd(renderer),
+            ..
+        } = controller.backend_mut()
+        {
+            renderer.borrow_mut().fail_next_present(E_INVALIDARG);
+        }
+        controller.mark_dirty();
+        assert!(controller.flush().is_err());
+        if let Backend::Lua { view, .. } = controller.backend_mut() {
+            assert!(view.take_recovery_request());
+            assert!(!view.take_recovery_request());
+        }
         Ok(())
     }
 
