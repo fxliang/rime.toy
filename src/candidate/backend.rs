@@ -247,7 +247,7 @@ impl Backend {
         }
     }
 
-    fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
+    pub(super) fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
         if !matches!(config.name(), "wasm" | "lua") {
             crate::ui::requirements::check(config.name())?;
         }
@@ -571,6 +571,8 @@ where
         renderer.surface_capabilities(),
     )
     .map_err(|message| windows::core::Error::new(E_FAIL, message))?;
+    #[cfg(feature = "settings-ui")]
+    let surfaces = crate::ui::renderers::preview::project(surfaces)?;
     let visible: Vec<_> = surfaces.iter().map(|surface| surface.id).collect();
     renderer.retain_surfaces(&visible)?;
     for surface in &surfaces {

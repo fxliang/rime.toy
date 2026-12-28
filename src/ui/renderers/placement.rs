@@ -3,6 +3,14 @@ use crate::protocol::model::Rect;
 
 const POINT_ANCHOR_OFFSET: f32 = 20.0;
 
+pub(super) fn insert_after() -> Option<windows::Win32::Foundation::HWND> {
+    #[cfg(feature = "settings-ui")]
+    if super::preview::embedded() {
+        return None;
+    }
+    Some(windows::Win32::UI::WindowsAndMessaging::HWND_TOPMOST)
+}
+
 pub(crate) fn place_position(
     position: crate::protocol::model::PanelPosition,
     anchor: Rect,

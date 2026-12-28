@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, Interface, Result, w};
+use windows::core::{BOOL, Error, Interface, Result, w};
 
 const WINDOW_CORNER_RADIUS: f32 = 8.0;
 
@@ -53,10 +53,68 @@ impl Drop for Manager {
 struct Source(x::DesktopWindowXamlSource);
 impl Drop for Source {
     fn drop(&mut self) {
+        // Closing a DesktopWindowXamlSource can detach its CoreWindow from
+        // the host HWND. Hide it before detaching, so switching away from
+        // eleven cannot leave a visible orphan in the taskbar.
+        if let Ok(native) = self.0.cast::<x::IDesktopWindowXamlSourceNative>() {
+            if let Ok(child) = unsafe { native.WindowHandle() } {
+                let child = HWND(child.cast());
+                unsafe {
+                    let _ = ShowWindow(child, SW_HIDE);
+                    let style = GetWindowLongPtrW(child, GWL_EXSTYLE);
+                    SetWindowLongPtrW(
+                        child,
+                        GWL_EXSTYLE,
+                        (style & !(WS_EX_APPWINDOW.0 as WindowLongPtr))
+                            | WS_EX_TOOLWINDOW.0 as WindowLongPtr
+                            | WS_EX_NOACTIVATE.0 as WindowLongPtr,
+                    );
+                }
+            }
+        }
         let _ = self.0.SetContent(None::<&x::UIElement>);
         if let Ok(c) = self.0.cast::<x::IClosable>() {
             let _ = c.Close();
         }
+        hide_detached_windows();
+    }
+}
+
+/// XAML can retain a visible CoreWindow after closing its DesktopWindowXamlSource.
+/// It is distinct from Native::WindowHandle (the island bridge). Only touch
+/// detached XAML child windows in this process; live islands retain their parent.
+pub(crate) fn hide_detached_windows() {
+    unsafe extern "system" fn visit(hwnd: HWND, process: LPARAM) -> BOOL {
+        unsafe {
+            let mut owner = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut owner));
+            if owner != process.0 as u32 {
+                return BOOL(1);
+            }
+            let mut class = [0u16; 128];
+            let length = GetClassNameW(hwnd, &mut class) as usize;
+            if String::from_utf16_lossy(&class[..length]) == "Windows.UI.Core.CoreWindow"
+                && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0
+                && GetParent(hwnd).map_or(true, |parent| parent == GetDesktopWindow())
+            {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                SetWindowLongW(
+                    hwnd,
+                    GWL_EXSTYLE,
+                    ((style & !WS_EX_APPWINDOW.0) | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as i32,
+                );
+            }
+        }
+        BOOL(1)
+    }
+    unsafe {
+        // EnumThreadWindows excludes WS_CHILD even when it is detached.
+        // EnumWindows includes the system's detached CoreWindow instances.
+        let _ = EnumWindows(
+            Some(visit),
+            LPARAM(windows::Win32::System::Threading::GetCurrentProcessId() as isize),
+        );
     }
 }
 
@@ -74,6 +132,15 @@ pub(crate) struct XamlIslandRenderer {
     origin: (i32, i32),
     last_scene: Option<RenderScene>,
     _sta: PhantomData<Rc<()>>,
+}
+
+impl Drop for XamlIslandRenderer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ShowWindow(self.child, SW_HIDE);
+            let _ = ShowWindow(self.window.0, SW_HIDE);
+        }
+    }
 }
 
 impl XamlIslandRenderer {
@@ -389,6 +456,8 @@ impl UiRenderer for XamlIslandRenderer {
         if surface != SurfaceId::Main {
             return Err(Error::new(E_INVALIDARG, "XAML Island supports Main only"));
         }
+        #[cfg(feature = "settings-ui")]
+        super::preview::attach(self.window.0)?;
         self.set_scene(scene)?;
         let (scale, work) = self.environment(p.input_position)?;
         let scale = p.scale.unwrap_or(scale);
@@ -411,7 +480,7 @@ impl UiRenderer for XamlIslandRenderer {
         unsafe {
             SetWindowPos(
                 self.window.0,
-                Some(HWND_TOPMOST),
+                super::placement::insert_after(),
                 origin.0,
                 origin.1,
                 width,

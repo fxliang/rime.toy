@@ -300,6 +300,8 @@ impl HwndDirect2DRenderer {
         let mut resize_error = None;
         {
             let surface = self.surfaces.get_mut(&surface_id).unwrap();
+            #[cfg(feature = "settings-ui")]
+            super::preview::attach(surface.hwnd)?;
             if surface.window_rect != Some(rect) {
                 startup::event(format_args!(
                     "UI WINDOW POS surface={surface_id:?} old={:?} new={rect:?}",
@@ -308,7 +310,7 @@ impl HwndDirect2DRenderer {
                 unsafe {
                     SetWindowPos(
                         surface.hwnd,
-                        Some(HWND_TOPMOST),
+                        super::placement::insert_after(),
                         x,
                         y,
                         width,
@@ -1058,11 +1060,19 @@ unsafe extern "system" fn window_proc(
                 let mut paint = PAINTSTRUCT::default();
                 let _ = BeginPaint(hwnd, &mut paint);
                 let _ = EndPaint(hwnd, &paint);
+                #[cfg(feature = "settings-ui")]
+                if super::preview::request_repaint() {
+                    return LRESULT(0);
+                }
                 let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(0), LPARAM(0));
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
             WM_DPICHANGED | WM_DISPLAYCHANGE => {
+                #[cfg(feature = "settings-ui")]
+                if super::preview::request_repaint() {
+                    return DefSubclassProc(hwnd, msg, wp, lp);
+                }
                 let _ = PostThreadMessageW(thread as u32, wake as u32, WPARAM(1), LPARAM(0));
             }
             WM_NCDESTROY => {

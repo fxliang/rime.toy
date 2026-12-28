@@ -15,6 +15,8 @@ mod icon;
 pub mod protocol;
 #[cfg(feature = "librime")]
 pub mod rime;
+#[cfg(feature = "settings-ui")]
+pub mod settings;
 mod startup;
 pub mod transport;
 pub mod ui;

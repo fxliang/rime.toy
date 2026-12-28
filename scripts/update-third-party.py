@@ -2,8 +2,9 @@
 """Refresh checked-in license material using Cargo's cache and GitHub CLI.
 
 Requires Python 3.11+. Run cargo fetch --locked first. Pass --registry-src for
-each additional Cargo registry/src directory. Network access is opt-in and uses
-gh api; packaging only reads and validates the resulting local snapshots.
+each additional Cargo registry/src directory. Network access is opt-in:
+gh api for curated sources and verified VCS revisions for omitted
+Cargo workspace licenses. Packaging only validates local snapshots.
 """
 
 import argparse
@@ -85,6 +86,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--registry-src", action="append", type=Path, default=[])
     parser.add_argument("--refresh-upstream", action="store_true")
+    parser.add_argument("--refresh-cargo-roots", action="store_true",
+                        help="Fetch omitted Cargo workspace license texts at archive VCS revisions")
     args = parser.parse_args()
     if args.refresh_upstream:
         refresh_upstream()
@@ -107,6 +110,8 @@ def main():
         "| --- | --- | --- |",
     ]
     sections, inventory = [], []
+    roots_file = LICENSES / "cargo-roots.json"
+    cargo_roots = json.loads(roots_file.read_text()) if roots_file.exists() else {}
     for package in packages:
         if "source" not in package:
             continue
@@ -140,11 +145,19 @@ def main():
             }
             if metadata.get("license-file"):
                 filenames.add(f"{identity}/{metadata['license-file']}")
+            # r-efi includes its license grants and copyrights in AUTHORS.
+            if package["name"] == "r-efi":
+                authors = f"{identity}/AUTHORS"
+                text = crate.extractfile(authors).read().decode("utf-8")
+                if "Permission is hereby granted" not in text or "COPYRIGHT:" not in text:
+                    raise RuntimeError(f"{identity}: review AUTHORS license grant")
+                filenames.add(authors)
             root_licenses = {
                 ("mlua-sys", "0.10.0"): ("e7fa8d75bb3947648605562694d03c1ce4c82b20", "mlua/MIT.txt"),
                 **{(name, "2.0.6"): ("73043945031ca07ab283bcad9d0d45c0c01cb4c7", "wasmi/MIT.txt")
                    for name in ("wasmi", "wasmi_core", "wasmi_ir", "wasmi_collections")},
                 ("wasmparser", "0.228.0"): ("e66235859a6ec0502bf6f9dcc358953eda4cafcc", "wasmparser/MIT.txt"),
+                ("dispatch", "0.2.0"): ("82d6c7a5b75dc0c71c3f46f87bb6c16a476f7748", "dispatch/MIT.txt"),
             }
             fallback = root_licenses.get((package["name"], package["version"]))
             if not filenames and fallback:
@@ -155,7 +168,54 @@ def main():
                 # Published workspace crates omit root licenses; select MIT.
                 texts = [("MIT.txt", (LICENSES / license_path).read_text())]
             elif not filenames:
-                raise RuntimeError(f"{identity}: no license text; review manually")
+                vcs = json.loads(crate.extractfile(f"{identity}/.cargo_vcs_info.json").read())
+                revision = vcs["git"]["sha1"]
+                repository = metadata.get("repository", "").replace("http://", "https://").removesuffix(".git")
+                if not re.fullmatch(r"https://github.com/[\w.-]+/[\w.-]+", repository):
+                    raise RuntimeError(f"{identity}: review missing license source: {repository}")
+                root = cargo_roots.get(identity)
+                if root is None and args.refresh_cargo_roots:
+                    # Select a permitted license; accesskit_winit is Apache-only.
+                    apache_only = metadata.get("license") == "Apache-2.0"
+                    candidates = (["LICENSE-APACHE", "LICENSE-APACHE.txt"] if apache_only else
+                                  ["LICENSE-MIT", "LICENSE-MIT.txt", "LICENSE.txt", "LICENSE",
+                                   "LICENSES/MIT.txt", "LICENSE.md"])
+                    for candidate in candidates:
+                        url = f"{repository.replace('github.com', 'raw.githubusercontent.com')}/{revision}/{candidate}"
+                        try:
+                            repo = repository.removeprefix("https://github.com/")
+                            content = gh_json(f"repos/{repo}/contents/{candidate}?ref={revision}")
+                            text = base64.b64decode(content["content"]).decode("utf-8")
+                        except subprocess.CalledProcessError as error:
+                            if b"Not Found" in error.stderr or b"HTTP 404" in error.stderr:
+                                continue
+                            raise
+                        if apache_only:
+                            if "Apache License" not in text:
+                                continue
+                        elif "Permission is hereby granted" not in text:
+                            # objc2's newer root explicitly grants MIT by reference,
+                            # with additional Apple SDK notes which must be retained.
+                            if candidate != "LICENSE.md" or "[MIT]" not in text or "MIT" not in license_expression:
+                                continue
+                        output = f"cargo-roots/{identity}.txt"
+                        write(LICENSES / output, text)
+                        root = {"revision": revision, "repository": repository,
+                                "url": url, "output": output,
+                                "sha256": digest(LICENSES / output)}
+                        cargo_roots[identity] = root
+                        write(roots_file, json.dumps(cargo_roots, indent=2, sort_keys=True) + "\n")
+                        break
+                if root is None or root["revision"] != revision or root["repository"] != repository:
+                    raise RuntimeError(f"{identity}: no license text; review or use --refresh-cargo-roots")
+                path = LICENSES / root["output"]
+                if digest(path) != root["sha256"]:
+                    raise RuntimeError(f"{identity}: workspace license snapshot changed")
+                texts = [(root["url"], path.read_text())]
+                if "Permission is hereby granted" not in texts[0][1] and "MIT" in license_expression:
+                    canonical = (LICENSES / "dispatch/MIT.txt").read_text()
+                    texts.append(("Referenced MIT permission text (no invented upstream copyright)",
+                                  canonical[canonical.index("Permission is hereby granted"):]))
             else:
                 texts = [
                     (filename.removeprefix(identity + "/"),
@@ -189,9 +249,13 @@ def main():
         ROOT / "THIRD-PARTY-NOTICES.md",
         LICENSES / "rust.md", LICENSES / "rust.txt", LICENSES / "upstream.json",
         LICENSES / "weasel-rs.txt",
+        LICENSES / "dispatch/MIT.txt",
     ]
     for source in json.loads((LICENSES / "sources.json").read_text()):
         snapshots.append(LICENSES / source["output"])
+    if roots_file.exists():
+        snapshots.append(roots_file)
+        snapshots.extend(LICENSES / entry["output"] for entry in cargo_roots.values())
     manifest = {
         "format": 1,
         "packages": inventory,

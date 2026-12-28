@@ -14,6 +14,17 @@ fn main() {
     compile_caret_probes();
     let resource = compile_resource();
     println!("cargo:rustc-link-arg-bin=rime-toy={}", resource.display());
+    // The standalone UI and settings windows use the same application icon as
+    // the host. Keep the resource embedded in every published executable so
+    // Explorer, the taskbar and the window caption agree.
+    println!(
+        "cargo:rustc-link-arg-bin=rime-toy-ui={}",
+        resource.display()
+    );
+    println!(
+        "cargo:rustc-link-arg-bin=rime-toy-settings={}",
+        resource.display()
+    );
     let manifest =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("resource/ui.manifest");
     println!("cargo:rerun-if-changed={}", manifest.display());

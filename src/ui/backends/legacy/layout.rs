@@ -158,11 +158,8 @@ impl TextRun {
     }
 
     fn column_offset(&self, width: f32, align: Alignment) -> f32 {
-        let align = if self.flow.spacing == LineSpacing::Automatic {
-            Alignment::Center
-        } else {
-            align
-        };
+        // The final RTL mirroring makes the leading edge physically right.
+        // Line spacing affects each measured box, never this alignment rule.
         align.offset(width, self.metrics.extent.0)
     }
 
@@ -377,7 +374,6 @@ fn candidate_text(value: &str, limit: usize) -> String {
 
 struct CandidateCell {
     runs: Vec<TextRun>,
-    baseline: Option<f32>,
     has_comment: bool,
     // Content bounds before highlight padding, centering and RTL mirroring.
     bounds: Rect,
@@ -400,7 +396,7 @@ fn candidate_sizes(style: &CompositionStyle) -> [f32; 3] {
     [label, style.font_size, comment]
 }
 
-/// Both horizontal writing modes share the same baseline calculation.
+/// Align each role's measured rectangle inside its candidate row.
 /// A missing packing limit puts each candidate on its own row.
 fn text_rows(
     cells: &mut [CandidateCell],
@@ -411,49 +407,31 @@ fn text_rows(
     mut previous_bottom: f32,
 ) {
     let l = &style.layout_settings;
-    let mut base: f32 = 0.0;
-    let mut below: f32 = 0.0;
+    let mut minimum: f32 = 0.0;
     if automatic {
         for size in candidate_sizes(style) {
-            let (height, baseline) = LineSpacing::automatic_box(size, false);
-            base = base.max(baseline);
-            below = below.max(height - baseline);
+            minimum = minimum.max(LineSpacing::automatic_box(size, false).0);
         }
     }
     let mut first = 0;
     while first < cells.len() {
         let mut x = left;
         let mut end = first;
-        let (mut ascent, mut descent) = (base, below);
-        let mut minimum_height: f32 = 0.0;
+        let mut height = minimum;
         for cell in &mut cells[first..] {
             if end != first && limit.is_none_or(|right| x + cell.bounds.width > right) {
                 break;
             }
             cell.bounds.x = x;
-            minimum_height = minimum_height.max(cell.bounds.height);
+            height = height.max(cell.bounds.height);
             x += cell.bounds.width + 2.0 * l.hilite_padding_x + style.candidate_spacing;
-            if automatic {
-                for run in &cell.runs {
-                    let m = &run.metrics;
-                    ascent = ascent.max(m.baseline);
-                    descent = descent.max(m.extent.1 - m.baseline);
-                }
-            } else {
-                descent = descent.max(cell.bounds.height);
-            }
             end += 1;
         }
-        let height = (ascent + descent).max(minimum_height);
         // Reserve either row's potential highlight, regardless of selection.
         let (mut above_ink, mut below_ink) = (l.hilite_padding_y, l.hilite_padding_y);
         for run in cells[first..end].iter().flat_map(|cell| &cell.runs) {
             let m = &run.metrics;
-            let offset = if automatic {
-                ascent - m.baseline
-            } else {
-                l.align_type.offset(height, m.extent.1)
-            };
+            let offset = l.align_type.offset(height, m.extent.1);
             above_ink = above_ink.max(m.overhang.top - offset);
             below_ink = below_ink.max(offset + m.extent.1 + m.overhang.bottom - height);
         }
@@ -462,7 +440,6 @@ fn text_rows(
         for cell in &mut cells[first..end] {
             cell.bounds.y = y;
             cell.bounds.height = height;
-            cell.baseline = automatic.then_some(ascent);
         }
         previous_bottom = y + height + below_ink;
         y += height + 2.0 * l.hilite_padding_y + style.candidate_spacing;
@@ -1200,7 +1177,6 @@ fn compose_pass<E>(
         };
         cells.push(CandidateCell {
             runs,
-            baseline: None,
             has_comment,
             bounds: Rect {
                 width: if vertical {
@@ -1397,8 +1373,6 @@ fn compose_pass<E>(
             }
             let origin = if vertical {
                 (tx + run.column_offset(text_width, l.align_type), ty)
-            } else if let Some(baseline) = cell.baseline {
-                (tx, ty + (baseline - run.metrics.baseline))
             } else {
                 (
                     tx,
@@ -1876,6 +1850,82 @@ pub(super) fn test_measure(
 mod scene_tests {
     use super::*;
     use crate::protocol::model::{Candidate, InputContext, InputStatus, Text};
+
+    #[test]
+    fn role_rectangles_obey_alignment_with_automatic_and_explicit_line_metrics() {
+        let input = InputContext {
+            candidates: vec![Candidate {
+                label: "L".into(),
+                text: "BODY".into(),
+                comment: "COMMENT".into(),
+            }],
+            ..Default::default()
+        };
+        for layout in [
+            CompositionLayout::Vertical,
+            CompositionLayout::Horizontal,
+            CompositionLayout::VerticalText,
+        ] {
+            for explicit in [false, true] {
+                for ltr in [false, true] {
+                    for alignment in [Alignment::Top, Alignment::Center, Alignment::Bottom] {
+                        let mut style = CompositionStyle::default();
+                        style.layout = layout;
+                        style.font_size = 30.0;
+                        style.label_font_size = 10.0;
+                        style.comment_font_size = 18.0;
+                        style.vertical_text_left_to_right = ltr;
+                        style.layout_settings.align_type = alignment;
+                        if explicit {
+                            style.layout_settings.linespacing = 125;
+                            style.layout_settings.baseline = 96;
+                        }
+                        let output = compose_scene_output(
+                            &input,
+                            &InputStatus::default(),
+                            &style,
+                            test_measure,
+                        )
+                        .unwrap();
+                        let rects: Vec<_> = output
+                            .scene
+                            .nodes
+                            .iter()
+                            .filter_map(|node| {
+                                if let SceneNode::Text { rect, text, .. } = node {
+                                    if matches!(text.as_str(), "L." | "BODY" | "COMMENT") {
+                                        return Some(*rect);
+                                    }
+                                }
+                                None
+                            })
+                            .collect();
+                        assert_eq!(rects.len(), 3);
+                        let edge = |r: &Rect| {
+                            let vertical = layout.is_vertical_text();
+                            let (start, length) = if vertical {
+                                (r.x, r.width)
+                            } else {
+                                (r.y, r.height)
+                            };
+                            match alignment {
+                                Alignment::Center => start + length / 2.0,
+                                Alignment::Top if vertical && !ltr => start + length,
+                                Alignment::Bottom if !vertical || ltr => start + length,
+                                _ => start,
+                            }
+                        };
+                        for rect in &rects[1..] {
+                            assert!(
+                                (edge(rect) - edge(&rects[0])).abs() < 0.01,
+                                "{layout:?}, explicit={explicit}, ltr={ltr}, {alignment:?}: {rects:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn scene_layout_emits_text_hits_and_presentation_without_legacy_commands() {

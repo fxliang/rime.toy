@@ -73,10 +73,10 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IsWindowVisible,
-    RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
-    SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_NCDESTROY, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, IsWindowVisible, RegisterClassExW, SW_HIDE,
+    SW_SHOWNA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SetWindowPos, ShowWindow,
+    WM_ERASEBKGND, WM_NCDESTROY, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{Error, Interface, PCWSTR, w};
 
@@ -354,6 +354,8 @@ impl DirectCompositionRenderer {
         presentation: RenderPresentation,
         content: SurfaceContent<'_>,
     ) -> Result<(), Error> {
+        #[cfg(feature = "settings-ui")]
+        super::preview::attach(self.hwnd)?;
         self.set_input_position(presentation.input_position);
         if let Some(scale) = presentation.scale {
             self.dpi = scale * 96.0;
@@ -424,7 +426,7 @@ impl DirectCompositionRenderer {
                 ));
                 SetWindowPos(
                     self.hwnd,
-                    Some(HWND_TOPMOST),
+                    super::placement::insert_after(),
                     x,
                     y,
                     desired_size.0 as i32,

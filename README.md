@@ -24,6 +24,7 @@ cargo xtask build --release
 target/<target>/release/
 ├── rime.toy.exe          # 主程序，运行此文件
 ├── rime.toy.ui.exe       # UI，由主程序自动启动
+├── rime.toy.settings.exe # UI 设置，由托盘菜单或手动启动
 ├── rime.dll
 ├── shared/              # 引擎方案与词典
 ├── backend/             # Lua/WASM 示例

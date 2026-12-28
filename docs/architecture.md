@@ -14,6 +14,12 @@ UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交
 默认 host 构建不包含 Wasmi、UI SDK 或 XAML 绑定生成依赖。
 最低系统版本由 renderer 声明并在创建前检查，Lua/WASM 按所选 renderer 检查门槛。
 
+通用设置窗口是可选 `settings-ui` feature 下的独立 CPUI 程序，
+读取 UI registry/schema，在内存中编辑 TOML 草稿，校验修改页和选中后端后原子保存。
+预览在设置窗口同一 UI STA 使用同一 `BackendConfig` 和原生 renderer，只消费本地样例 model，
+不连接 host、不产生引擎动作；保存后的运行时更新沿用文件监视通道。
+CPUI 不进入常规 host/候选 UI 构建，界面与验证边界见[设置窗口](ui-settings.md)。
+
 TSF、多客户端输入、服务化和未来双向异步扩展统一见
 [首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
 编码与分用途文本规则见 [编码决策](ipc-encoding-decision.md)；当前 UI 传 UTF-8，尚未启用可选 UTF-16 表示。

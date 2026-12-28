@@ -3,7 +3,8 @@ param(
     [string]$Target,
     [switch]$UseExistingWasm,
     [switch]$SkipWasm,
-    [string]$UiFeatures = "lua-ui"
+    [string]$UiFeatures = "lua-ui",
+    [switch]$SettingsUi = $true
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,6 +33,9 @@ try {
     if ($Release) { $UiArguments += "--release" }
     & $Cargo.Source @UiArguments
     if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
+    if ($SettingsUi) {
+        & (Join-Path $PSScriptRoot "build-settings.ps1") -Release:$Release -Target $Settings.Target -UiFeatures $UiFeatures
+    }
 
     $Output = Join-Path $Root "target\$($Settings.Target)\$Profile"
     if ($SkipWasm) {

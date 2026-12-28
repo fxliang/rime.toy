@@ -25,11 +25,17 @@ name = "rime-toy-ui"
 path = "src/candidate/main.rs"
 required-features = ["ui-runtime"]
 
+[[bin]]
+name = "rime-toy-settings"
+path = "src/settings/main.rs"
+required-features = ["settings-ui"]
+
 [features]
 default = ["librime"]
 librime = ["dep:librime-sys"]
 ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl"]
 lua-ui = ["ui-runtime", "dep:mlua"]
+settings-ui = ["ui-runtime", "dep:cpui", "dep:toml_edit"]
 
 [dependencies]
 bytes = "1"
@@ -38,6 +44,7 @@ prost-types = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+toml_edit = { version = "0.22", optional = true }
 rime-toy-ui-graphics = { path = "crates/ui-graphics" }
 rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk", optional = true }
 
@@ -47,6 +54,7 @@ windows-bindgen = { version = "0.101", optional = true }
 windows-rdl = { version = "0.101", optional = true }
 
 [target.'cfg(windows)'.dependencies]
+cpui = { version = "=0.4.3", optional = true }
 windows-numerics = "0.101"
 windows-core = "0.101"
 windows-collections = "0.101"
@@ -93,6 +101,13 @@ windows = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
 ] }
+
+[profile.release]
+lto = "fat"
+strip = "symbols"
+
+[profile.release.package."*"]
+opt-level = "z"
 
 [target.'cfg(windows)'.dev-dependencies]
 # Required by the DirectWrite glyph-source test renderer's implement macro.

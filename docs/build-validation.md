@@ -14,10 +14,15 @@ UI 功能与桌面验收边界见[迁移状态](ui-migration.md)。
 - 下载默认使用官方源，不自动切换代理。可选 URL 前缀代理只在显式启用时使用，
   CI 不接受该配置。解压要求 7-Zip 24 或更新版本。
 - 默认 host 仅启用 `librime`；构建任务默认 UI 使用 `--no-default-features --features lua-ui`，
-  包含内嵌 Lua runtime。发布包包含 Lua 和 WASM 示例，无需另行安装 Lua。
+  包含内嵌 Lua runtime；设置程序单独使用 `settings-ui,lua-ui` 构建。
+  xtask/PowerShell 完整构建和 CI 默认包含 host、UI、settings 三个 EXE，
+  打包时逐一校验目标架构，缺少设置程序即失败。
+  发布包包含 Lua 和 WASM 示例，无需另行安装 Lua。
   WASM 示例由构建脚本从源码生成，需要 `wasm32-unknown-unknown`。
   无法编译 WASM 时，`--use-existing-wasm` 复用对应 Debug/Release 的现成模块；
   没有模块可用时使用 `--skip-wasm`，保留输出目录已有插件。两者不能同时使用。
+- Release 对依赖启用 `opt-level = "z"`，并使用 full LTO 和符号剥离；
+  Debug 测试和本项目自身 Release 优化等级不受影响。
 - x86/x64 host 从 `resource/caret-probe-{x86,x64}.asm` 生成并嵌入探针，
   需要 MSVC MASM 工具。Rust 构建库校验架构、布局、长度、哈希及无导入/重定位；
   UI-only 与 ARM64 跳过探针，不发布辅助 EXE/DLL。详见[探针说明](../resource/caret-hook-origin.md)。
@@ -94,7 +99,7 @@ cargo xtask prepare-librime --target i686-pc-windows-msvc
 交叉构建使用任务参数 `--target`，xtask 自身运行在 host。
 
 Rust 管理参数、librime 下载校验与准备状态、PE 架构校验、子进程环境、
-host/UI/WASM 构建、示例与配置复制、许可检查、ZIP/SHA256 及协议测试。
+host/UI/settings/WASM 构建、示例与配置复制、许可检查、ZIP/SHA256 及协议测试。
 用户配置仅在缺失时创建，
 DLL 来自对应架构的依赖目录，发布包只收录已知示例，不读取本地运行插件。
 下载调用 Windows `curl.exe`，解压调用 7-Zip 24+；编译仍使用 Cargo/MSVC，
@@ -125,7 +130,7 @@ CI 使用 xtask，PowerShell 入口提供相应的 build/test/package、WASM 和
 | WASM | 当前 SDK/示例经 WSL build-std 重编译；x86/x64 xtask、x64 PowerShell 真实模块回归通过，覆盖 HWND Direct2D 和 DirectComposition |
 | 协议与独立 UI | x86/x64 transport、独立 Release UI 启动/重载/带候选切换/退出及双向跨位数通信通过；x64 PowerShell 协议入口通过 |
 | 构建 | x64 host/UI、x86 UI Release 构建通过；x64 发布别名、模块与清单已逐字节核对 |
-| 打包 | x64 xtask/PowerShell ZIP 文件集合与内容一致，仅工具链说明文件换行编码不同；四个插件为 ABI 2，无运行数据或 PDB |
+| 打包 | x64 xtask ZIP 实际包含 `rime.toy.exe`、`rime.toy.ui.exe`、`rime.toy.settings.exe` 及依赖许可材料；历史 PowerShell ZIP 文件集合对比通过（仅工具链说明文件换行编码不同）；四个插件为 ABI 2，无运行数据或 PDB |
 | 构建工具 | xtask check 的格式、依赖边界、许可及工具测试通过；构建支持库 1 项、xtask 11 项通过，1 项环境测试忽略 |
 | PowerShell 检查 | 官方源与代理隔离、target/DLL 架构、参数转发及环境恢复、许可证负向检查通过；缺少第二个 WASM 模块时不覆盖旧文件 |
 | 协议生成 | 重新生成后无源码差异 |

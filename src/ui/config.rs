@@ -3,7 +3,7 @@ use super::backends::legacy::{CompositionStyle, settings::BackendSettings};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub backend: String,
@@ -176,6 +176,12 @@ impl UiConfig {
         } else {
             Self::load(path).map_err(|e| with_path(path, e))?
         };
+        config.resolve_backend(path)
+    }
+
+    /// Validate an in-memory draft without writing the user's configuration.
+    pub fn resolve_backend(&self, path: &Path) -> io::Result<BackendConfig> {
+        let config = self;
         #[cfg(feature = "lua-ui")]
         if config.backend.starts_with("lua:") {
             let name = config.backend.as_str();

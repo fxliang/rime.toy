@@ -16,7 +16,8 @@ Usage:
   cargo xtask test-ui-protocol [--targets TRIPLE,TRIPLE] [--use-existing-wasm]
   cargo xtask build-caret-probes --output PATH [--host-arch x64|x86|arm64]
 
-Build enables lua-ui by default. Outputs: target/<target>/{debug,release}/.
+Build includes host, UI and settings; enables lua-ui by default.
+Outputs: target/<target>/{debug,release}/.
 Test passes Cargo options through, including --no-run and --features.
 WASM reuse requires artifacts for the selected profile; skip preserves plugins.
 PowerShell scripts remain available during migration.";

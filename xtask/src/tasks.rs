@@ -41,6 +41,25 @@ pub fn build(workspace: &Workspace, options: BuildOptions) -> Result<()> {
         ui.arg("--release");
     }
     run(&mut ui)?;
+    let mut settings_ui = cargo(workspace, "build", &settings.target);
+    let features = if options.ui_features.is_empty() {
+        "settings-ui".to_string()
+    } else {
+        format!("settings-ui,{}", options.ui_features)
+    };
+    settings_ui.args([
+        "--package",
+        "rime-toy",
+        "--no-default-features",
+        "--features",
+        &features,
+        "--bin",
+        "rime-toy-settings",
+    ]);
+    if options.release {
+        settings_ui.arg("--release");
+    }
+    run(&mut settings_ui)?;
     let output = workspace.output(&settings.target, profile);
     if options.skip_wasm {
         println!("WASM examples skipped; existing output plugins are preserved.");
@@ -56,6 +75,7 @@ pub fn build(workspace: &Workspace, options: BuildOptions) -> Result<()> {
     for (source, destination) in [
         ("rime-toy.exe", "rime.toy.exe"),
         ("rime-toy-ui.exe", "rime.toy.ui.exe"),
+        ("rime-toy-settings.exe", "rime.toy.settings.exe"),
     ] {
         assert_machine(&output.join(source), settings.machine)?;
         copy_file(&output.join(source), &output.join(destination))?;
@@ -170,7 +190,7 @@ pub fn package(workspace: &Workspace, target: String, version: &str) -> Result<(
     let scratch = Scratch::new(&packages)?;
     let stage = scratch.0.join(&name);
     fs::create_dir(&stage)?;
-    for name in ["rime.toy.exe", "rime.toy.ui.exe"] {
+    for name in ["rime.toy.exe", "rime.toy.ui.exe", "rime.toy.settings.exe"] {
         assert_machine(&release.join(name), settings.machine)?;
         copy_file(&release.join(name), &stage.join(name))?;
     }

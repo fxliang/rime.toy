@@ -16,6 +16,7 @@ pub(super) enum Command {
     Deploy,
     Backend(String),
     RefreshBackends,
+    UiSettings,
     RestartUi,
     RestartHost,
     Quit,
@@ -170,6 +171,15 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
                 .collect(),
         ),
         Item::Separator,
+        action(
+            t(["UI settings…", "UI 设置…", "UI 設定…"]),
+            UiSettings,
+            false,
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|p| p.join("rime.toy.settings.exe")))
+                .is_some_and(|p| p.is_file()),
+        ),
         action(
             t(["Open log directory", "打开日志目录", "開啟日誌目錄"]),
             Directory(self::Directory::Logs),

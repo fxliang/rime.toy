@@ -107,16 +107,16 @@ jobs:
           & ./tests/test_script_args.ps1
           & ./tests/license_inventory.ps1
 
-      - name: Build release
+      - name: Build release (host, UI, settings)
         run: cargo.exe xtask build --release --target '${{ matrix.target }}'
 
       - name: Run tests
         if: matrix.run-tests
-        run: cargo.exe xtask test --target '${{ matrix.target }}' --features lua-ui --all-targets --quiet '--' --test-threads=1
+        run: cargo.exe xtask test --target '${{ matrix.target }}' --features lua-ui,settings-ui --all-targets --quiet '--' --test-threads=1
 
       - name: Compile ARM64 tests
         if: ${{ !matrix.run-tests }}
-        run: cargo.exe xtask test --target '${{ matrix.target }}' --no-run --features lua-ui --all-targets --quiet
+        run: cargo.exe xtask test --target '${{ matrix.target }}' --no-run --features lua-ui,settings-ui --all-targets --quiet
 
       - name: Test Rust WASM backends
         if: matrix.run-tests

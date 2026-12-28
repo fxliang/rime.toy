@@ -164,6 +164,15 @@ impl Runtime {
                         payload: None,
                     })?;
             }
+            Command::UiSettings => {
+                let exe = std::env::current_exe()?;
+                let root = exe.parent().ok_or("no program directory")?;
+                std::process::Command::new(root.join("rime.toy.settings.exe"))
+                    .arg("--config")
+                    .arg(root.join("rime.toy.ui.toml"))
+                    .current_dir(root)
+                    .spawn()?;
+            }
             Command::Language(language) => {
                 self.config
                     .save_preference(config_path, "language", language.into())?;

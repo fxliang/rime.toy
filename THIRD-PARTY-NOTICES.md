@@ -25,6 +25,12 @@ Lua UI 使用 mlua 及内嵌 Lua 5.4；mlua-sys 的上游 workspace 根目录
 [MIT 许可](licenses/mlua/MIT.txt) 单独收录。Lua 源码的许可正文也收录于
 Cargo 依赖的完整声明中。
 
+可选设置程序使用 CPUI 0.4.3（Apache-2.0）及其传递依赖；
+许可正文并入上述 Cargo 完整声明。未随 crate 发布的 workspace 根目录许可
+按 crate 的 VCS 提交另行收录，来源和校验摘要见
+[cargo-roots.json](licenses/cargo-roots.json)；可选 MIT/Apache 依赖选择 MIT，
+Apache-only 的 accesskit_winit 保留 Apache-2.0。
+
 ## librime and embedded native components
 
 使用官方 [librime 1.19.0 Release](https://github.com/rime/librime/releases/tag/1.19.0)

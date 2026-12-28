@@ -1,6 +1,8 @@
 //! Candidate UI process event loop. No engine or text injection.
 mod backend;
 mod environment;
+#[cfg(feature = "settings-ui")]
+pub(crate) mod preview;
 use crate::startup::{self, measure};
 use crate::transport::named_pipe::PipeViewPort;
 use crate::ui::{PointerEvent, UiAction, UiBackend, UiSession, UiSessionError};

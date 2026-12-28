@@ -20,7 +20,7 @@ $Archive = Join-Path $Output "$Name.zip"
 
 try {
     New-Item -ItemType Directory -Force -Path $Stage | Out-Null
-    foreach ($File in @("rime.toy.exe", "rime.toy.ui.exe")) {
+    foreach ($File in @("rime.toy.exe", "rime.toy.ui.exe", "rime.toy.settings.exe")) {
         $Source = Join-Path $Release $File
         Assert-LibrimeMachine $Source $Settings.Machine
         Copy-Item $Source $Stage
