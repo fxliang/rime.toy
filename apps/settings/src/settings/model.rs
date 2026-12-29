@@ -74,7 +74,10 @@ impl Draft {
             .or_else(|| config.backends.get(backend))
             .and_then(|table| {
                 // Plugin keys are literal manifest keys; builtin schemas use dotted paths.
-                if backend.starts_with("lua:") || backend.starts_with("wasm:") {
+                if backend.starts_with("lua:")
+                    || backend.starts_with("wasm:")
+                    || backend.starts_with("web:")
+                {
                     table.get(&field.key)
                 } else {
                     field
@@ -99,7 +102,10 @@ impl Draft {
             return self.set_legacy_layout(key, value);
         }
         let mut path = vec!["backends", backend];
-        if backend.starts_with("lua:") || backend.starts_with("wasm:") {
+        if backend.starts_with("lua:")
+            || backend.starts_with("wasm:")
+            || backend.starts_with("web:")
+        {
             path.push(key);
         } else {
             path.extend(key.split('.'));
@@ -445,7 +451,10 @@ pub fn pages(draft: &Draft) -> io::Result<Vec<Page>> {
         .entries
         .iter()
         .map(|entry| {
-            let mut schema = if entry.id.starts_with("lua:") || entry.id.starts_with("wasm:") {
+            let mut schema = if entry.id.starts_with("lua:")
+                || entry.id.starts_with("wasm:")
+                || entry.id.starts_with("web:")
+            {
                 registry.plugin(&entry.id).ok().map(|p| p.schema())
             } else {
                 crate::ui::config::schema::schema(&entry.id)

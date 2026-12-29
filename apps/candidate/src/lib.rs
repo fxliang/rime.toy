@@ -1,4 +1,5 @@
 //! Candidate UI process event loop. No engine or text injection.
+mod reload_echo;
 use crate::transport::named_pipe::PipeViewPort;
 use crate::ui::{PointerEvent, UiAction, UiBackend, UiSession, UiSessionError};
 use rime_toy_platform::{dpi, startup};
@@ -8,7 +9,7 @@ use rime_toy_ui_core as ui;
 use startup::measure;
 use std::cell::RefCell;
 use ui::shell::backend_host as backend;
-use ui::shell::{WM_REPAINT, WM_THEME};
+use ui::shell::{WM_REPAINT, WM_THEME, WM_WEB};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -125,6 +126,7 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
         PostThreadMessageW(GetCurrentThreadId(), WM_MODEL, WPARAM(0), LPARAM(0))?;
     }
     startup::event("UI MESSAGE LOOP READY (waiting for model)");
+    let mut reload_echo = reload_echo::ReloadEcho::default();
     loop {
         let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
         if result.0 == 0 {
@@ -171,12 +173,22 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                                 request.request_id, request.action, request.backend
                             ));
                             let model = session.ui().model().clone();
+                            let writes_config = matches!(
+                                request.action.as_str(),
+                                "set_active_backend" | "apply_settings"
+                            );
                             let response = session.ui_mut().backend_mut().control_with_model(
                                 request,
                                 &config_path,
                                 Some(&model),
                             );
                             if response.success {
+                                if writes_config && response.backend.starts_with("web:") {
+                                    reload_echo.record(
+                                        std::fs::read(&config_path).ok(),
+                                        std::time::Instant::now(),
+                                    );
+                                }
                                 session.ui_mut().mark_dirty();
                                 CAPTURE_CLICK.with(|click| click.borrow_mut().take());
                             }
@@ -197,6 +209,14 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let model = session.ui().model().clone();
                 match session.take_config_reload() {
+                    Ok(true)
+                        if reload_echo.consume(
+                            std::fs::read(&config_path).ok().as_deref(),
+                            std::time::Instant::now(),
+                        ) =>
+                    {
+                        startup::event("UI CONFIG RELOAD coalesced successful control write")
+                    }
                     Ok(true) => match session
                         .ui_mut()
                         .backend_mut()
@@ -243,6 +263,28 @@ fn run_inner() -> Result<(), Box<dyn std::error::Error>> {
             if disconnected {
                 break;
             }
+        } else if message.hwnd.is_invalid() && message.message == WM_WEB {
+            SESSION.with(|session| {
+                if let Some(session) = session.borrow_mut().as_mut() {
+                    // Apply any newer IPC model first; stale browser revisions
+                    // are then rejected rather than retargeted to the new page.
+                    if let Err(error) = session.flush_ui() {
+                        startup::event(format_args!("UI web refresh failed: {error:?}"));
+                    }
+                    match session.ui_mut().backend_mut().drain_web_actions() {
+                        Ok(actions) => {
+                            for action in actions {
+                                if let Err(error) = session.dispatch_action(action) {
+                                    startup::event(format_args!("UI web action failed: {error}"));
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            startup::event(format_args!("UI web failed: {error}"));
+                        }
+                    }
+                }
+            });
         } else if message.hwnd.is_invalid() && message.message == WM_CAPTURE {
             let click = CAPTURE_CLICK.with(|click| click.borrow_mut().take());
             if let Some(click) = click {

@@ -34,7 +34,7 @@ host 和候选 UI 不依赖设置应用，常规构建不引入 CPUI。
 - 左侧“通用”选择默认后端，各后端分页只切换编辑对象，不自动切换正在使用的后端。
 - 左侧分页栏和右侧表单栏都是独立滚动区域；表单内容超出窗口时使用右侧滚动条，
   鼠标滚轮和键盘滚动应作用于当前悬停/聚焦的区域。
-- 右侧依据原生后端 schema 或 Lua/WASM 清单生成布尔、数字、文本和枚举控件。
+- 右侧依据原生后端 schema 或 Lua/WASM/Web 清单生成布尔、数字、文本和枚举控件。
   无法加载或不可用的后端保留错误提示。
 - 所有后端采用每行一个设置的紧凑布局，布尔项为开关、枚举项为下拉框；
   legacy 普通/深色配色下拉从当前配置的 `preset_color_schemes` 读取，
@@ -81,6 +81,10 @@ Legacy 的 `layout.align_type` 独立控制 label、text、comment 绘制矩形�
 预览与设置窗共享 UI 线程，插件执行和原生资源初始化可能增加单帧耗时。
 预览只展示一组组字样例，不覆盖通知、状态图标、方案/应用覆盖和所有交互状态。
 
+[Web 预览](web-backends.md#设置窗口预览)需要系统 WebView2 Runtime，使用独立 profile
+和禁用输入的 Composition 子窗口；DOM 画面等比缩小，页面 CSS 自然尺寸不变。
+浏览器启动及页面加载按周期帧异步推进，等待时可继续操作或取消，失败显示具体错误。
+
 ## 验证
 
 编译和自动化结果记录在[迁移状态](ui-migration.md#通用设置窗口)；实际桌面验收仍需覆盖：
@@ -95,6 +99,8 @@ Legacy 的 `layout.align_type` 独立控制 label、text、comment 绘制矩形�
 检查额外可见顶层窗口、明暗底板和配置未写盘；测试会操作桌面鼠标。
 `-PluginPaint` 检查 Lua/WASM 初始预览和主动覆盖后的重绘像素，全程不移动设置窗，
 避免仅检查子窗口存在而漏掉空白预览。
+`-WebPreview` 在已安装 WebView2 Runtime 的交互桌面检查 Web→Legacy→Web、预览裁剪和
+初始/损坏重绘像素；等待异步加载完成，导航超时会使测试失败，不自动重试掩盖错误。
 `-FixedWindow` 检查固定尺寸、最大化/标题双击无效及工作区边界，使用临时配置。
 `-PreviewLayout` 检查固定窗口内的预览高度调整、折叠/展开及底板绘制。
 `-PreviewBackground` 在深/浅主题和原生/Lua/WASM 切换后采样裸露底板。
@@ -103,5 +109,6 @@ Legacy 的 `layout.align_type` 独立控制 label、text、comment 绘制矩形�
 `-Legacy` 检查继承字号、布局下拉联动和真实预览尺寸变化；
 `-Scroll` 检查五轮切页、编辑器/开关/下拉点击及窗口激活后的滚轮，
 可加 `-Overlap` 使用大字号横排预览。滚轮检查会移动鼠标，请在执行期间暂停操作。
-`scripts/test-settings-all.ps1 -Executable <设置EXE>` 串行执行上述全部场景，使用隔离配置；
+`scripts/test-settings-all.ps1 -Executable <设置EXE>` 串行执行 15 个原生/Lua/WASM 场景，
+加 `-WebPreview` 纳入第 16 个 Web 场景，使用隔离配置；
 日志和逐项结果保存在 `target/settings-suite-*`。该套件会点击、拖动和输入设置窗，测试期间不要操作桌面。

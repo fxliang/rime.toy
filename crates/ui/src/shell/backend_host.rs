@@ -29,6 +29,10 @@ fn wasm_error(error: Box<dyn std::error::Error>) -> windows::core::Error {
 }
 
 pub enum Backend {
+    Web {
+        view: crate::backends::web::WebBackend,
+        presenter: super::webview::WebPresenter,
+    },
     Legacy {
         view: LegacyBackend<WindowsLegacyServices>,
         renderer: Rc<RefCell<DirectCompositionRenderer>>,
@@ -215,6 +219,7 @@ impl Backend {
         model: &UiModel,
     ) -> Result<bool, Box<dyn std::error::Error>> {
         let pending = match self {
+            Self::Web { presenter, .. } => presenter.take_recovery_request(),
             Self::Wasm { view, .. } => view.take_recovery_request(),
             #[cfg(feature = "lua-ui")]
             Self::Lua { view, .. } => view.take_recovery_request(),
@@ -249,12 +254,28 @@ impl Backend {
         }
     }
 
+    #[cfg(feature = "settings-ui")]
+    pub async fn create_preview(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
+        if let BackendConfig::Web { plugin, settings } = config {
+            let presenter = super::webview::WebPresenter::new_preview(&plugin.module).await?;
+            let view = crate::backends::web::WebBackend::new(plugin.id(), settings);
+            Ok(Self::Web { view, presenter })
+        } else {
+            Self::create(config)
+        }
+    }
+
     pub fn create(config: BackendConfig) -> Result<Self, Box<dyn std::error::Error>> {
-        if !matches!(config.name(), "wasm" | "lua") {
+        if !matches!(config.name(), "wasm" | "lua" | "web") {
             crate::requirements::check(config.name())?;
         }
         let thread = unsafe { GetCurrentThreadId() };
         match config {
+            BackendConfig::Web { plugin, settings } => {
+                let presenter = super::webview::WebPresenter::new(&plugin.module)?;
+                let view = crate::backends::web::WebBackend::new(plugin.id(), settings);
+                Ok(Self::Web { view, presenter })
+            }
             BackendConfig::Wasm { plugin, settings } => {
                 let renderer = PluginRenderer::create(&settings, thread)?;
                 renderer.resources(plugin.resources()?);
@@ -349,7 +370,7 @@ impl Backend {
         model: Option<&UiModel>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let config = UiConfig::load_backend(path, true)?;
-        if !matches!(config.name(), "wasm" | "lua") {
+        if !matches!(config.name(), "wasm" | "lua" | "web") {
             crate::requirements::check(config.name())?;
         }
         match (&mut *self, config) {
@@ -422,6 +443,7 @@ impl Backend {
                 }
                 "get_settings_schema" => {
                     let schema = if request.backend.starts_with("wasm:")
+                        || request.backend.starts_with("web:")
                         || request.backend.starts_with("lua:")
                     {
                         crate::config::registry::Registry::discover(path)?
@@ -497,6 +519,11 @@ impl Backend {
 
     pub fn set_dark_mode(&mut self, dark: bool) -> bool {
         match self {
+            Self::Web { view, .. } => {
+                let changed = view.dark != dark;
+                view.dark = dark;
+                changed
+            }
             Self::Legacy { view, .. } => view.set_dark_mode(dark),
             Self::Win10 { view, .. } => view.set_dark_mode(dark),
             Self::Abc { .. } => false,
@@ -516,6 +543,7 @@ impl Backend {
     }
     pub fn capture_target(&self, x: i32, y: i32) -> Option<Rect> {
         match self {
+            Self::Web { .. } => None,
             Self::Legacy { view, .. } => view.capture_target(x, y),
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => None,
             #[cfg(feature = "lua-ui")]
@@ -524,6 +552,7 @@ impl Backend {
     }
     pub fn presentation_id(&self) -> u64 {
         match self {
+            Self::Web { .. } => 0,
             Self::Legacy { view, .. } => view.presentation_id(),
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => 0,
             #[cfg(feature = "lua-ui")]
@@ -532,6 +561,7 @@ impl Backend {
     }
     pub fn window_origin(&self) -> (f32, f32) {
         match self {
+            Self::Web { presenter, .. } => presenter.origin(),
             Self::Legacy { view, .. } => view.host().window_origin(),
             Self::Win10 { view, .. } => view.window_origin(),
             Self::Abc { view, .. } => view.window_origin(),
@@ -549,12 +579,20 @@ impl Backend {
     }
     pub fn capture_to_clipboard(&self, rect: Rect) -> windows::core::Result<()> {
         match self {
+            Self::Web { .. } => Err(windows::core::Error::from_hresult(E_NOTIMPL)),
             Self::Legacy { renderer, .. } => renderer.borrow().capture_to_clipboard(rect),
             Self::Win10 { .. } | Self::Abc { .. } | Self::Eleven { .. } | Self::Wasm { .. } => {
                 Err(windows::core::Error::from_hresult(E_NOTIMPL))
             }
             #[cfg(feature = "lua-ui")]
             Self::Lua { .. } => Err(windows::core::Error::from_hresult(E_NOTIMPL)),
+        }
+    }
+    /// Browser callbacks are drained only by the outer candidate event loop.
+    pub fn drain_web_actions(&mut self) -> windows::core::Result<Vec<UiAction>> {
+        match self {
+            Self::Web { view, presenter } => presenter.drain(view).map_err(wasm_error),
+            _ => Ok(Vec::new()),
         }
     }
 }
@@ -597,6 +635,7 @@ impl UiBackend for Backend {
     type Error = windows::core::Error;
     fn name(&self) -> &str {
         match self {
+            Self::Web { view, .. } => &view.id,
             Self::Legacy { view, .. } => view.name(),
             Self::Win10 { view, .. } => view.name(),
             Self::Abc { view, .. } => view.name(),
@@ -608,6 +647,10 @@ impl UiBackend for Backend {
     }
     fn update(&mut self, model: &UiModel) -> Result<(), Self::Error> {
         match self {
+            Self::Web { view, presenter } => {
+                view.model = model.clone();
+                presenter.update(view).map_err(wasm_error)
+            }
             Self::Wasm {
                 view,
                 renderer,
@@ -693,6 +736,7 @@ impl UiBackend for Backend {
     }
     fn repaint(&mut self) -> Result<(), Self::Error> {
         match self {
+            Self::Web { view, presenter } => presenter.update(view).map_err(wasm_error),
             Self::Wasm { view, renderer, .. } => {
                 let surfaces = view.render_surfaces();
                 let result = renderer.sync(surfaces, true);
@@ -743,6 +787,7 @@ impl UiBackend for Backend {
     }
     fn navigation_map(&self) -> NavigationMap {
         match self {
+            Self::Web { .. } => NavigationMap::default(),
             Self::Legacy { view, .. } => view.navigation_map(),
             Self::Win10 { view, .. } => view.navigation_map(),
             Self::Abc { view, .. } => view.navigation_map(),
@@ -761,6 +806,7 @@ impl UiBackend for Backend {
         event: PointerEvent,
     ) -> Option<UiAction> {
         match self {
+            Self::Web { .. } => None,
             Self::Wasm {
                 view,
                 renderer,
@@ -802,6 +848,7 @@ impl UiBackend for Backend {
     }
     fn take_repaint_request(&mut self) -> bool {
         match self {
+            Self::Web { .. } => false,
             Self::Legacy { view, .. } => view.take_repaint_request(),
             Self::Win10 { view, .. } => view.take_repaint_request(),
             Self::Abc { view, .. } => view.take_repaint_request(),
@@ -813,6 +860,7 @@ impl UiBackend for Backend {
     }
     fn render_scene(&self) -> Option<RenderScene> {
         match self {
+            Self::Web { .. } => None,
             Self::Legacy { view, .. } => view.render_scene(),
             Self::Win10 { view, .. } => Some(view.render_scene()),
             Self::Eleven { view, .. } => UiBackend::render_scene(view),
@@ -824,6 +872,7 @@ impl UiBackend for Backend {
     }
     fn render_presentation(&self) -> Option<RenderPresentation> {
         match self {
+            Self::Web { .. } => None,
             Self::Legacy { view, .. } => view.render_presentation(),
             Self::Win10 { view, .. } => view.render_presentation(),
             Self::Eleven { view, .. } => view.render_presentation(),
@@ -839,6 +888,7 @@ impl UiBackend for Backend {
     }
     fn render_surfaces(&self) -> Vec<RenderSurface> {
         match self {
+            Self::Web { .. } => Vec::new(),
             Self::Legacy { view, .. } => view.render_surfaces(),
             Self::Win10 { view, .. } => view.render_surfaces(),
             Self::Abc { view, .. } => view.render_surfaces(),

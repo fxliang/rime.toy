@@ -5,6 +5,10 @@
 UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交互结果，文字测量、
 场景校验与绘制由原生 UI 提供，见 [WASM 后端](wasm-backends.md)。
 受信任本地脚本使用 [Lua 后端](lua-backends.md)，同样由原生 UI 测量和绘制。
+HTML/CSS/JS 二开使用 [Web 后端](web-backends.md)：业务适配位于
+`backends/web.rs`，shell 的 `webview.rs` 拥有透明 WebView2 Composition 呈现层。
+该路径使用 DOM 和 revision 绑定的消息桥，不输出公共 `RenderScene`；
+WebView2 不作为 Lua/WASM scene 的可选 renderer。
 候选 UI 的业务 model/action 通道与 backend 控制通道分离：Host 只发送 backend ID
 和通用控制操作，UI 进程负责 backend 配置、校验、保存和 reload。设置 schema/value
 使用 `google.protobuf.Struct` 传递 backend settings payload，Host 不读取 backend
@@ -153,6 +157,8 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 | `crates/ui-graphics/` | 原生/Lua/WASM 共用 scene、文字布局、surface、能力、图形/平台服务契约和校验；`render.rs` 重新导出 | 输入法 model/action、Windows、Lua/Wasmi |
 | `crates/ui/src/runtime/lua.rs`、`crates/ui/src/runtime/wasm.rs` | 有界脚本执行、通用消息传输、文字测量等图形服务；调用数据对 runtime 不透明 | UiModel、候选/预编辑定义、动作语义及显示策略 |
 | `crates/ui/src/backends/lua/`、`crates/ui/src/backends/wasm.rs` | 输入法 model/action 与脚本 backend 协议适配、业务校验；脚本拥有具体布局 | renderer 所有权、引擎调用 |
+| `crates/ui/src/backends/web.rs` | Web ABI 1 的 model/settings 消息、revision/索引/翻页/尺寸校验 | HWND、浏览器和图形资源所有权 |
+| `crates/ui/src/shell/webview.rs` | WebView2 Composition 生命周期、透明原生窗口、网页加载、消息队列、定位与鼠标转发 | 引擎调用、键盘接管、把 DOM 转为公共 scene |
 | `crates/ui/src/environment.rs`、`crates/ui/src/shell/environment.rs` | UI shell 平台窗口环境、工作区与 DPI 查询，独立于 renderer services | Rime context、候选数据、样式 |
 | `crates/ui/src/backends/legacy/` | WeaselUI 兼容布局直接产出 RenderScene；`services.rs` 提供精确测量、锚点和平台查询 | Rime API、文本注入、renderer 呈现与显隐 |
 | `crates/ui/src/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
@@ -180,6 +186,14 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - `AppHost` 拥有引擎端口、UI 宿主端口和权威 `UiModel`。
 - `UiSession` 拥有 UI 通道的 view 端和 `UiController`。
 - `UiController` 拥有接收到的 model 镜像和具体 view。
+- Web 路径中 shell 的 `Backend::Web` 分别持有业务 `WebBackend` 与 `WebPresenter`。
+  后者独占浏览器/controller/DirectComposition/HWND；DOM 由页面排版和命中，
+  JS 消息经有界队列回到 UI 外层循环，再校验 revision 并走既有 `dispatch_action`。
+  设置预览将 Web HWND 提前附着到禁用输入的预览子窗口，使用独立浏览器 profile；
+  以合成变换缩放/居中 DOM 画面，保留自然 CSS 布局，设置周期刷新消费尺寸及错误
+  消息并丢弃动作。初始化 future 在同一 STA 按周期帧轮询，切换/收起/关闭取消加载，
+  不在设置回调内嵌套消息循环。候选进程仍使用原来的非激活顶层窗口和消息循环。
+  以下公共 scene/present 流程用于原生及 Lua/WASM 后端。
 - backend 拥有样式、布局、场景、呈现意图和命中区域；UI shell
   (`crates/ui/src/shell/backend_host.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
   `RenderScene::validate` 与逐 `SurfaceId` 的 `UiRenderer::present` / `hide`。

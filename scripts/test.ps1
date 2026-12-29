@@ -37,7 +37,7 @@ try {
     $env:LIBRIME_LIB_DIR = Join-Path $Settings.Dist "lib"
     $env:PATH = (Join-Path $Settings.Dist "lib") + ";" +
         (Join-Path $Settings.Dist "bin") + ";" + $SavedPath
-    $Arguments = @("test", "--locked", "--target", $Settings.Target)
+    $Arguments = @("test", "--locked", "--target", $Settings.Target, "--target-dir", (Join-Path $Root "target"))
     # The root default member is the host. Test all native application/library
     # packages unless the caller explicitly chooses a Cargo package/workspace.
     $HasSelection = $false

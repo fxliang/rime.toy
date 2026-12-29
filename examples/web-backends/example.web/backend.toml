@@ -1,0 +1,18 @@
+id = "example.web"
+name = "Web 候选窗"
+version = "0.1.0"
+runtime = "web"
+abi_version = 1
+module = "index.html"
+
+[[settings]]
+key = "font_size"
+title = "字号（CSS px）"
+reload = "live"
+kind = { type = "number", min = 10, max = 48, step = 1, default = 16 }
+
+[[settings]]
+key = "accent"
+title = "强调色"
+reload = "live"
+kind = { type = "text", default = "#6750a4" }

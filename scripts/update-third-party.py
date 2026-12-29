@@ -250,6 +250,7 @@ def main():
         LICENSES / "rust.md", LICENSES / "rust.txt", LICENSES / "upstream.json",
         LICENSES / "weasel-rs.txt",
         LICENSES / "dispatch/MIT.txt",
+        LICENSES / "native/webview2-sdk.txt",
     ]
     for source in json.loads((LICENSES / "sources.json").read_text()):
         snapshots.append(LICENSES / source["output"])

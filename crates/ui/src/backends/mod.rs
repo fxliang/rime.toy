@@ -6,4 +6,5 @@ pub mod legacy;
 pub mod lua;
 pub(crate) mod snapshot;
 pub mod wasm;
+pub mod web;
 pub mod win10;

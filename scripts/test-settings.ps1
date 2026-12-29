@@ -13,7 +13,8 @@
     [switch]$PluginPaint,
     [switch]$FixedWindow,
     [switch]$PreviewBackground,
-    [switch]$TransparentPreview
+    [switch]$TransparentPreview,
+    [switch]$WebPreview
 )
 # Desktop smoke check against an isolated config. Never points at the live UI file.
 $ErrorActionPreference = "Stop"
@@ -22,6 +23,11 @@ $Executable = (Resolve-Path $Executable).Path
 $Stage = Join-Path $Root ("target\settings-smoke-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path (Join-Path $Stage "backend") -Force | Out-Null
 Copy-Item (Join-Path $Root "examples\lua-backends\abc.lua") (Join-Path $Stage "backend\abc.lua") -Recurse
+if ($WebPreview) {
+    Copy-Item (Join-Path $Root "examples\web-backends\example.web") (Join-Path $Stage "backend\example.web") -Recurse
+    $Manifest = Join-Path $Stage "backend\example.web\backend.toml"
+    [IO.File]::WriteAllText($Manifest, ([IO.File]::ReadAllText($Manifest) -replace '(?m)^name = .*$', 'name = "Web Example"'))
+}
 $Config = Join-Path $Stage "rime.toy.ui.toml"
 $Original = "# smoke test: keep this comment`nbackend='abc'`n[backends.abc]`nfont_face='SimSun'`n"
 if ($Legacy) {
@@ -343,7 +349,7 @@ function Activate-Settings {
 }
 function Click([string]$Name) {
     $Element = Wait-For { Find-Element $Name "Button" } $Name
-    if ($Scroll -or $PageWheel -or $WheelPosition -or $Lifecycle -or $PluginPaint) {
+    if ($Scroll -or $PageWheel -or $WheelPosition -or $Lifecycle -or $PluginPaint -or $WebPreview) {
         Activate-Settings
         $Bounds = $Element.Current.BoundingRectangle
         $null = [SettingsSmokeNative]::SetCursorPos([int]($Bounds.X + $Bounds.Width / 2), [int]($Bounds.Y + $Bounds.Height / 2))
@@ -537,23 +543,43 @@ try {
         Write-Output "PASS: fixed size, no maximize, title double-click ignored, window fits work area; config unchanged."
         return
     }
-    if ($PluginPaint) {
+    if ($PluginPaint -or $WebPreview) {
         Add-Type -AssemblyName System.Drawing
         $Before = [SettingsSmokeNative+Rect]::new()
         $null = [SettingsSmokeNative]::GetWindowRect($Handle, [ref]$Before)
-        foreach ($Page in @("Lua Example", "WASM Horizontal", "WASM Vertical", "ABC (Lua)")) {
+        $PaintPages = if ($WebPreview) { @("Web Example", "Legacy", "Web Example") } else { @("Lua Example", "WASM Horizontal", "WASM Vertical", "ABC (Lua)") }
+        foreach ($Page in $PaintPages) {
             Click $Page
             $PageId = switch ($Page) {
                 "Lua Example" { "lua:example.lua" }
                 "WASM Horizontal" { "wasm:example.horizontal" }
                 "WASM Vertical" { "wasm:example.vertical" }
                 "ABC (Lua)" { "lua:abc.lua" }
+                "Web Example" { "web:example.web" }
+                "Legacy" { "legacy" }
             }
             $null = Wait-For { (Elements | Where-Object { $_.Current.Name -eq $PageId }).Count -gt 0 } "$Page selected"
             Start-Sleep -Milliseconds 800
             $Viewport = [SettingsSmokeNative]::FindWindowExW($Handle, [IntPtr]::Zero, "rime.toy.settings.preview", $null)
+            if ($Page -eq "Web Example") {
+                # Browser initialization now yields to the settings event loop;
+                # selecting the page no longer implies its preview is ready.
+                $null = Wait-For { @([SettingsSmokeNative]::PreviewChildren($Viewport)).Count -gt 0 } "Web preview loaded asynchronously"
+                Start-Sleep -Milliseconds 600
+            }
             $Children = @([SettingsSmokeNative]::PreviewChildren($Viewport))
             if ($Children.Count -eq 0) { throw "$Page has no preview surfaces." }
+            if ($WebPreview) {
+                $Bounds = [SettingsSmokeNative+Rect]::new()
+                $null = [SettingsSmokeNative]::GetWindowRect($Viewport, [ref]$Bounds)
+                foreach ($Child in $Children) {
+                    $ChildBounds = [SettingsSmokeNative+Rect]::new()
+                    $null = [SettingsSmokeNative]::GetWindowRect([IntPtr]$Child, [ref]$ChildBounds)
+                    if ($ChildBounds.Left -lt $Bounds.Left -or $ChildBounds.Top -lt $Bounds.Top -or $ChildBounds.Right -gt $Bounds.Right -or $ChildBounds.Bottom -gt $Bounds.Bottom) {
+                        throw "$Page escaped preview viewport."
+                    }
+                }
+            }
             foreach ($Phase in @("initial", "repaint")) {
                 if ($Phase -eq "repaint") {
                     foreach ($Child in $Children) { [SettingsSmokeNative]::DamagePreview([IntPtr]$Child) }

@@ -34,6 +34,7 @@ function Initialize-Librime { param($Settings) }
         if ($Expected -notcontains "-p") {
             $Expected = $Expected[0..3] + $Packages + $Expected[4..($Expected.Count - 1)]
         }
+        $Expected = $Expected[0..3] + @("--target-dir", (Join-Path $Scratch "target")) + $Expected[4..($Expected.Count - 1)]
         if (($Capture.Arguments | ConvertTo-Json -Compress) -ne
             ($Expected | ConvertTo-Json -Compress)) {
             throw "Incorrect Cargo arguments: $($Capture.Arguments | ConvertTo-Json -Compress)"

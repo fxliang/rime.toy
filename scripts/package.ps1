@@ -56,6 +56,11 @@ try {
             Copy-Item (Join-Path $Root "examples\lua-backends\$LuaPackage\$File") $LuaDestination
         }
     }
+    $WebDestination = Join-Path $Stage "backend\example.web"
+    New-Item -ItemType Directory -Force -Path $WebDestination | Out-Null
+    foreach ($File in @("backend.toml", "index.html", "style.css", "main.js", "rime-toy.js")) {
+        Copy-Item (Join-Path $Root "examples\web-backends\example.web\$File") $WebDestination
+    }
     # Rust's standard library has its own bundled dependency notices. Use the
     # actual build toolchain's document, rather than a snapshot of another release.
     $Sysroot = & rustc.exe --print sysroot

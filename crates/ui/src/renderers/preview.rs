@@ -43,6 +43,10 @@ pub(crate) fn embedded() -> bool {
     TARGET.get().is_some()
 }
 
+pub(crate) fn target() -> Option<Target> {
+    TARGET.get()
+}
+
 pub(crate) fn attach(hwnd: HWND) -> windows::core::Result<()> {
     let Some(target) = TARGET.get() else {
         return Ok(());

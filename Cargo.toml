@@ -74,10 +74,3 @@ windows = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
 ] }
-
-[profile.release]
-lto = "fat"
-strip = "symbols"
-
-[profile.release.package."*"]
-opt-level = "z"

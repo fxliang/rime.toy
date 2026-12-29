@@ -11,6 +11,13 @@ function Assert-Equal($Actual, $Expected) {
 }
 
 try {
+    # Parse every fallback entry point even when CI builds through xtask.
+    foreach ($Script in (Get-ChildItem (Join-Path $Root "scripts") -Filter "*.ps1" -File)) {
+        $Tokens = $null
+        $Errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($Script.FullName, [ref]$Tokens, [ref]$Errors)
+        if ($Errors.Count) { throw "PowerShell syntax errors in $($Script.Name): $Errors" }
+    }
     $Url = "https://github.com/rime/librime/releases/download/1.19.0"
     $env:CI = $null
     $env:GITHUB_ACTIONS = $null

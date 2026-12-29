@@ -15,7 +15,7 @@ try {
     $Features = "settings-ui"
     if ($UiFeatures) { $Features += ",$UiFeatures" }
     $Arguments = @("build", "--locked", "-p", "rime-toy-settings", "--no-default-features", "--features", $Features,
-        "--bin", "rime-toy-settings", "--target", $Target)
+        "--bin", "rime-toy-settings", "--target", $Target, "--target-dir", (Join-Path $Root "target"))
     $Profile = "debug"
     if ($Release) { $Arguments += "--release"; $Profile = "release" }
     & cargo.exe @Arguments

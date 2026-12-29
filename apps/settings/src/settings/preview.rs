@@ -5,6 +5,13 @@ use crate::{
     Candidate, InputContext, InputStatus, Rect, Text, UiBackend, UiModel, ui::config::UiConfig,
 };
 use std::{cell::Cell, path::PathBuf, sync::mpsc};
+use std::{
+    future::Future,
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+
+type Loading = Pin<Box<dyn Future<Output = Result<Backend, Box<dyn std::error::Error>>>>>;
 use windows::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
@@ -37,6 +44,7 @@ pub(crate) struct Preview {
     revision: u64,
     pane: Option<Pane>,
     pending: Option<Request>,
+    loading: Option<Loading>,
 }
 
 impl Preview {
@@ -55,6 +63,7 @@ impl Preview {
             revision: 0,
             pane: None,
             pending: None,
+            loading: None,
         })
     }
 
@@ -64,18 +73,23 @@ impl Preview {
         true
     }
 
+    pub fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
     fn apply(&mut self, request: Request) -> Result<(), Box<dyn std::error::Error>> {
         if self.pane.is_none() {
             self.pane = Some(Pane::new(HWND(request.owner as *mut _))?);
         }
         self.pane.as_ref().unwrap().place(&request)?;
         if !request.enabled || self.key != request.key {
+            self.loading = None;
             self.backend = None;
             self.last_model = None;
             self.key.clear();
             if request.enabled {
                 let config = request.config.resolve_backend(&request.path)?;
-                self.backend = Some(Backend::create(config)?);
+                self.loading = Some(Box::pin(Backend::create_preview(config)));
                 self.key = request.key.clone();
             }
         }
@@ -104,6 +118,27 @@ impl Preview {
     }
 
     fn refresh_inner(&mut self, mut repaint: bool) -> windows::core::Result<()> {
+        if let Some(loading) = &mut self.loading {
+            match loading
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+            {
+                Poll::Pending => return Ok(()),
+                Poll::Ready(result) => {
+                    self.loading = None;
+                    match result {
+                        Ok(backend) => {
+                            self.backend = Some(backend);
+                            repaint = true;
+                        }
+                        Err(error) => {
+                            let _ = self.sender.send(Err(error.to_string()));
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
         let invalidated = crate::ui::renderers::preview::take_repaint();
         let (Some(view), Some(request)) = (&mut self.backend, &self.request) else {
             return Ok(());
@@ -145,6 +180,10 @@ impl Preview {
             view.repaint()?;
         }
         while crate::ui::renderers::input::take_with_surface().is_some() {}
+        // CPUI owns the loop and does not consume the candidate WM_WEB thread
+        // message. Poll browser size/failure notifications each preview frame;
+        // preview actions are deliberately never sent to an input engine.
+        let _ = view.drain_web_actions()?;
         Ok(())
     }
 }
@@ -312,6 +351,7 @@ unsafe extern "system" fn pane_proc(
 
 impl Drop for Preview {
     fn drop(&mut self) {
+        self.loading = None;
         self.backend = None;
         crate::ui::renderers::preview::set_target(None);
         self.pane = None;

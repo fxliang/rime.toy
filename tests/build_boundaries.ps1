@@ -8,7 +8,7 @@ try {
     $HostGraph = & cargo.exe tree --color never --locked -p rime-toy --target $Target `
         --edges normal,build --prefix none --format "{p}"
     if ($LASTEXITCODE -ne 0) { throw "Host dependency graph failed." }
-    $Unexpected = @($HostGraph -match "^(wasmi(?:_[a-z_]+)?|rime-toy-ui-core|rime-toy-ui-sdk|cpui|windows-bindgen|windows-rdl|mlua|mlua-sys|lua-src|luajit-src) v")
+    $Unexpected = @($HostGraph -match "^(wasmi(?:_[a-z_]+)?|rime-toy-ui-core|rime-toy-ui-sdk|cpui|windows-bindgen|windows-rdl|mlua|mlua-sys|lua-src|luajit-src|webview2-com|webview2-com-sys|webview2-com-macros) v")
     if ($Unexpected.Count) {
         throw "Host includes UI runtime dependencies: $($Unexpected -join ', ')"
     }
@@ -23,7 +23,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Settings dependency graph failed." }
     if ($SettingsGraph -match "^(librime-sys|rime-toy|rime-toy-ui) v") { throw "Settings depends on the host or candidate application." }
     if (-not ($SettingsGraph -match "^cpui v")) { throw "Settings toolkit missing." }
-    foreach ($Package in @("wasmi", "rime-toy-ui-sdk")) {
+    if (-not ($SettingsGraph -match "^webview2-com v")) { throw "Settings Web preview runtime missing." }
+    foreach ($Package in @("wasmi", "rime-toy-ui-sdk", "webview2-com")) {
         if (-not ($UiGraph -match ("^" + [regex]::Escape($Package) + " v"))) {
             throw "UI runtime is missing $Package."
         }

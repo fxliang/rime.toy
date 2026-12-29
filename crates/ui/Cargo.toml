@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = ["ui-runtime"]
-ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl"]
+ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl", "dep:webview2-com", "dep:webview-windows"]
 lua-ui = ["ui-runtime", "dep:mlua"]
 settings-ui = ["ui-runtime"]
 
@@ -26,6 +26,10 @@ windows-numerics.workspace = true
 windows-collections.workspace = true
 windows-reference.workspace = true
 windows-time.workspace = true
+webview2-com = { version = "0.39.1", optional = true }
+# WebView2's generated COM bindings currently use windows 0.62. Keep this
+# version isolated inside shell/webview; no COM objects cross that boundary.
+webview-windows = { package = "windows", version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [build-dependencies]
 rime-toy-build-support.workspace = true

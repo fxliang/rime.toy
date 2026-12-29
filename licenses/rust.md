@@ -332,6 +332,9 @@ Full upstream copyright and license texts: [rust.txt](rust.txt).
 | wayland-sys | 0.31.11 | MIT |
 | web-sys | 0.3.108 | MIT OR Apache-2.0 |
 | web-time | 1.1.0 | MIT OR Apache-2.0 |
+| webview2-com | 0.39.1 | MIT |
+| webview2-com-macros | 0.8.1 | MIT |
+| webview2-com-sys | 0.39.1 | MIT |
 | which | 4.4.2 | MIT |
 | which | 8.0.7 | MIT |
 | windows | 0.62.2 | MIT OR Apache-2.0 |

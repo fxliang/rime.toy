@@ -402,6 +402,9 @@ impl App for Settings {
         // Refresh after layout/request changes, so a resize does not first
         // render the previous viewport and then immediately render the new one.
         self.preview.refresh();
+        if self.preview.is_loading() {
+            self.preview_status = "正在加载后端预览…".into();
+        }
         ui.request_repaint_after(Duration::from_millis(100));
     }
 }

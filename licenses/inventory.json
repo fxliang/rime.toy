@@ -2277,6 +2277,27 @@
       "checksum": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
     },
     {
+      "name": "webview2-com",
+      "version": "0.39.1",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "checksum": "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+    },
+    {
+      "name": "webview2-com-macros",
+      "version": "0.8.1",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "checksum": "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+    },
+    {
+      "name": "webview2-com-sys",
+      "version": "0.39.1",
+      "license": "MIT",
+      "repository": "https://github.com/wravery/webview2-rs",
+      "checksum": "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+    },
+    {
       "name": "which",
       "version": "4.4.2",
       "license": "MIT",
@@ -2845,7 +2866,7 @@
     }
   ],
   "inputs": {
-    "Cargo.lock": "2931223fb783da0f228b409234cb3fc7b0a948343814f660d60ae90ca0ac8461",
+    "Cargo.lock": "9b84c72dfa2e1ed5ba97c70248cba0ac4bd7a1b1ab62d78f43fd5d3875c3f66a",
     "scripts/librime-assets.json": "004fe696edfd98e96b491f564b6445fe9083f10d87d6f12daf11fdade6cd9570",
     "licenses/sources.json": "4cbcfa080badf7df1213cfce05cb01e465b2afbb70fa251f9d74d526e9b2e72a",
     "shared/bopomofo.schema.yaml": "b98e3fbd6f63a3c8a2aeb5a81727a22f7b25c869c0e8b328af2565a8cae7c4f7",
@@ -2903,12 +2924,13 @@
     "shared/zhuyin.yaml": "77931ab77952fdb2535f8addebc0918453e0220a50ca176380971203f14c48be"
   },
   "files": {
-    "THIRD-PARTY-NOTICES.md": "0962f3dbc99b847a8083002dafc80e6a44dacd57ecd7b286bea7a005d641c151",
-    "licenses/rust.md": "a4ddae89cc8b5dfbacc1174babda1417d8d8603f0103448e3585801e3edd8996",
-    "licenses/rust.txt": "2e1538bf928458b73ce011510589bc3f316353476bfd4282077e60a2a66383ee",
+    "THIRD-PARTY-NOTICES.md": "64b8a35479c610651ffba618748708ac5a8a6bf0111ddc1a30efedf09f757040",
+    "licenses/rust.md": "33dac142603411f6b6d9e9b8c88a06dde58ffc7548bd1e04db2528fd752a93a1",
+    "licenses/rust.txt": "153ff5d748d21ff38f5a760426918959a4e554aa833ab74672644786bab4c501",
     "licenses/upstream.json": "7b60b922cb9b1232a73b4791cbddb0724b8eb0e664507904ebbb43c9d33e0760",
     "licenses/weasel-rs.txt": "9bf6d304ec950f26d864b3ccb184feea57247a796db35c707f4c7488cf84ed08",
     "licenses/dispatch/MIT.txt": "a4a41075d76dee4a8ceb3b15e29e1008875660e3b429e89fe2da6b98652b9acd",
+    "licenses/native/webview2-sdk.txt": "a32cf10ef872e7cd2c7968bd6fdd20220aee2011d59efc78e4352caf99878a7b",
     "licenses/mlua/MIT.txt": "63b61a30d3e3abcfcb1bda4b99f4eea9fdb7d6ab05fbc513461fef6cf89baf29",
     "licenses/wasmparser/MIT.txt": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "licenses/wasmi/MIT.txt": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
@@ -2935,7 +2957,7 @@
     "licenses/data/terra-pinyin.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
     "licenses/data/essay.txt": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
     "licenses/data/CC-BY-SA-3.0.txt": "3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f",
-    "licenses/cargo-roots.json": "9c7902b7df1b4126372c7eb75320c929ead2eca74e5f2e9521733758b9c9bb26",
+    "licenses/cargo-roots.json": "1e10ec07e0eba7fbf64cc3a04593af136fc83434c9ab8b5b83e2c77a781fe509",
     "licenses/cargo-roots/accesskit-0.25.2.txt": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "licenses/cargo-roots/accesskit_atspi_common-0.21.2.txt": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "licenses/cargo-roots/accesskit_consumer-0.39.3.txt": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
@@ -2974,6 +2996,9 @@
     "licenses/cargo-roots/objc2-ui-kit-0.2.2.txt": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
     "licenses/cargo-roots/objc2-uniform-type-identifiers-0.2.2.txt": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
     "licenses/cargo-roots/objc2-user-notifications-0.2.2.txt": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+    "licenses/cargo-roots/webview2-com-0.39.1.txt": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+    "licenses/cargo-roots/webview2-com-macros-0.8.1.txt": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
+    "licenses/cargo-roots/webview2-com-sys-0.39.1.txt": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
     "licenses/cargo-roots/xim-ctext-0.3.0.txt": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e",
     "licenses/cargo-roots/xim-parser-0.2.2.txt": "efa1224931b98468f5005f77285457f8d2eab0a77a15941aa10abbab1ae9a74e"
   }

@@ -1,0 +1,22 @@
+/* The native window AND browser background are transparent. Paint only panel. */
+:root { color-scheme: light; --accent: #6750a4; --font-size: 16px; }
+html, body { margin: 0; background: transparent; overflow: hidden; }
+/* Reserve a stable line box even when emoji selects a taller fallback font. */
+body { box-sizing: border-box; padding: 12px; width: max-content; max-width: var(--work-width, 800px); user-select: none; font: var(--font-size)/1.5 "Microsoft YaHei UI", sans-serif; }
+#panel { box-sizing: border-box; padding: 10px; border: 1px solid #0002; border-radius: 18px; background: #fff; color: #222; box-shadow: 0 3px 10px #0004; max-height: var(--panel-height, 600px); overflow-y: auto; }
+html.dark { color-scheme: dark; }
+#heading { display: flex; align-items: flex-start; justify-content: space-between; }
+#composition { min-width: 0; flex: 1; }
+.dark #panel { background: #27252c; color: #eee; border-color: #fff3; }
+#preedit, #auxiliary { padding: 3px 7px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#preedit:empty, #auxiliary:empty { display: none; }
+#candidates { display: flex; flex-wrap: wrap; gap: 3px; }
+button { border: none; border-radius: 10px; background: transparent; color: inherit; font: inherit; padding: 7px 10px; cursor: default; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+button.selected { background: var(--accent); color: white; }
+button:hover { outline: 1px solid var(--accent); outline-offset: -1px; }
+.label, .comment { opacity: .65; font-size: .8em; line-height: inherit; }
+.label { margin-right: 7px; }
+.comment { margin-left: 8px; }
+nav { display: flex; flex: none; align-items: center; justify-content: end; gap: 4px; margin-left: 8px; padding: 3px 0 8px; }
+nav button { padding: 0 7px; }
+nav[hidden] { display: none; }

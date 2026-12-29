@@ -72,6 +72,7 @@ pub fn build(workspace: &Workspace, options: BuildOptions) -> Result<()> {
         )?;
     }
     copy_lua(workspace, &output)?;
+    copy_web(workspace, &output)?;
     for (source, destination) in [
         ("rime-toy.exe", "rime.toy.exe"),
         ("rime-toy-ui.exe", "rime.toy.ui.exe"),
@@ -146,6 +147,25 @@ fn copy_wasm(workspace: &Workspace, profile: &str, output: &Path) -> Result<()> 
                 .join(name)
                 .join("backend.toml"),
             &destination.join("backend.toml"),
+        )?;
+    }
+    Ok(())
+}
+
+fn copy_web(workspace: &Workspace, output: &Path) -> Result<()> {
+    for name in [
+        "backend.toml",
+        "index.html",
+        "style.css",
+        "main.js",
+        "rime-toy.js",
+    ] {
+        copy_file(
+            &workspace
+                .root
+                .join("examples/web-backends/example.web")
+                .join(name),
+            &output.join("backend/example.web").join(name),
         )?;
     }
     Ok(())
@@ -227,6 +247,7 @@ pub fn package(workspace: &Workspace, target: String, version: &str) -> Result<(
     }
     copy_wasm(workspace, "release", &stage)?;
     copy_lua(workspace, &stage)?;
+    copy_web(workspace, &stage)?;
     let sysroot = workspace.rustc(&["--print", "sysroot"])?;
     let copyright = Path::new(sysroot.trim()).join("share/doc/rust/COPYRIGHT-library.html");
     ensure!(
@@ -334,6 +355,9 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
                         | "mlua-sys"
                         | "lua-src"
                         | "luajit-src"
+                        | "webview2-com"
+                        | "webview2-com-sys"
+                        | "webview2-com-macros"
                 ),
             "Host includes UI runtime dependency: {name}"
         );
@@ -351,7 +375,7 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
         !packages.contains("cpui"),
         "Candidate UI includes the settings toolkit"
     );
-    for required in ["wasmi", "rime-toy-ui-sdk", "mlua"] {
+    for required in ["wasmi", "rime-toy-ui-sdk", "mlua", "webview2-com"] {
         ensure!(packages.contains(required), "UI is missing {required}");
     }
     let settings_graph = graph("rime-toy-settings", true)?;
@@ -368,6 +392,10 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
     ensure!(
         settings_packages.contains("cpui"),
         "Settings toolkit is missing"
+    );
+    ensure!(
+        settings_packages.contains("webview2-com"),
+        "Settings Web preview runtime is missing"
     );
     crate::licenses::check(&workspace.root)?;
     run(workspace.cargo().args([

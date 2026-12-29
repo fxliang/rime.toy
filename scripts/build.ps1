@@ -21,7 +21,7 @@ try {
     Initialize-Librime $Settings
     $env:LIBRIME_INCLUDE_DIR = Join-Path $Settings.Dist "include"
     $env:LIBRIME_LIB_DIR = Join-Path $Settings.Dist "lib"
-    $TargetArgs = @("--target", $Settings.Target)
+    $TargetArgs = @("--target", $Settings.Target, "--target-dir", (Join-Path $Root "target"))
 
     $Cargo = Get-Command cargo.exe -ErrorAction Stop
     $Arguments = @("build", "--locked", "-p", "rime-toy", "--bin", "rime-toy") + $TargetArgs
@@ -29,7 +29,8 @@ try {
     if ($Release) { $Arguments += "--release"; $Profile = "release" }
     & $Cargo.Source @Arguments
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    $UiArguments = @("build", "--locked", "-p", "rime-toy-ui", "--no-default-features", "--features", $UiFeatures, "--bin", "rime-toy-ui") + $TargetArgs
+    $UiArguments = @("build", "--locked", "-p", "rime-toy-ui", "--no-default-features", "--bin", "rime-toy-ui") + $TargetArgs
+    if ($UiFeatures) { $UiArguments += @("--features", $UiFeatures) }
     if ($Release) { $UiArguments += "--release" }
     & $Cargo.Source @UiArguments
     if ($LASTEXITCODE -ne 0) { throw "UI build failed" }
@@ -52,6 +53,11 @@ try {
                 Copy-Item (Join-Path $LuaBackend $File) (Join-Path $LuaDestination $File) -Force
             }
         }
+    }
+    $WebDestination = Join-Path $Output "backend\example.web"
+    New-Item -ItemType Directory -Force -Path $WebDestination | Out-Null
+    foreach ($File in @("backend.toml", "index.html", "style.css", "main.js", "rime-toy.js")) {
+        Copy-Item (Join-Path $Root "examples\web-backends\example.web\$File") (Join-Path $WebDestination $File) -Force
     }
     $ObsoleteRuneBackend = Join-Path $Output "backend\example.rune"
     if (Test-Path $ObsoleteRuneBackend) {

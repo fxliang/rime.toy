@@ -13,6 +13,10 @@ pub struct UiConfig {
 }
 
 pub enum BackendConfig {
+    Web {
+        plugin: registry::Plugin,
+        settings: serde_json::Value,
+    },
     Legacy(LegacyConfig),
     Win10(super::backends::win10::Settings),
     Abc(super::backends::abc::Settings),
@@ -31,6 +35,7 @@ pub enum BackendConfig {
 impl BackendConfig {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Web { .. } => "web",
             Self::Legacy(_) => "legacy",
             Self::Win10(_) => "win10",
             Self::Abc(_) => "abc",
@@ -184,6 +189,17 @@ impl UiConfig {
     /// Validate an in-memory draft without writing the user's configuration.
     pub fn resolve_backend(&self, path: &Path) -> io::Result<BackendConfig> {
         let config = self;
+        if config.backend.starts_with("web:") {
+            let name = config.backend.as_str();
+            let plugin = registry::Registry::discover(path)?.plugin(name)?;
+            let raw = config
+                .backends
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| toml::Value::Table(Default::default()));
+            let settings = plugin.settings(&serde_json::to_value(raw).map_err(invalid)?)?;
+            return Ok(BackendConfig::Web { plugin, settings });
+        }
         #[cfg(feature = "lua-ui")]
         if config.backend.starts_with("lua:") {
             let name = config.backend.as_str();
@@ -244,7 +260,7 @@ impl UiConfig {
             name => Err(with_path(
                 path,
                 invalid(format!(
-                    "unsupported UI backend: {name} (available: legacy, win10, abc, eleven, wasm:*, lua:*)"
+                    "unsupported UI backend: {name} (available: legacy, win10, abc, eleven, wasm:*, lua:*, web:*)"
                 )),
             )),
         }

@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Executable
+    [Parameter(Mandatory = $true)][string]$Executable,
+    [switch]$WebPreview
 )
 
 # Desktop interaction must be serialized. Each child gets its own isolated config.
@@ -12,6 +13,7 @@ $Results = @()
 $Cases = @("Default", "Native", "Scroll", "ScrollOverlap", "Legacy", "Previews",
     "PreviewLayout", "PageWheel", "WheelPosition", "Lifecycle", "PluginPaint",
     "FixedWindow", "PreviewBackground", "TransparentPreview", "ConfigTemplate")
+if ($WebPreview) { $Cases += "WebPreview" }
 foreach ($Case in $Cases) {
     Write-Host "Settings smoke: $Case"
     $Arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File",

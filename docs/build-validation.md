@@ -17,17 +17,116 @@ UI 功能与桌面验收边界见[迁移状态](ui-migration.md)。
   包含内嵌 Lua runtime；设置程序单独使用 `settings-ui,lua-ui` 构建。
   xtask/PowerShell 完整构建和 CI 默认包含 host、UI、settings 三个 EXE，
   打包时逐一校验目标架构，缺少设置程序即失败。
-  发布包包含 Lua 和 WASM 示例，无需另行安装 Lua。
+  发布包包含 Lua/WASM/Web 示例，无需另行安装 Lua。WebView2 loader 静态链接，
+  浏览器 Runtime 由系统提供，不随包分发；不使用 Web 时不要求安装 Runtime。
   WASM 示例由构建脚本从源码生成，需要 `wasm32-unknown-unknown`。
   无法编译 WASM 时，`--use-existing-wasm` 复用对应 Debug/Release 的现成模块；
   没有模块可用时使用 `--skip-wasm`，保留输出目录已有插件。两者不能同时使用。
-- Release 对依赖启用 `opt-level = "z"`，并使用 full LTO 和符号剥离；
-  Debug 测试和本项目自身 Release 优化等级不受影响。
+- Release 使用 Cargo 默认 profile，移除依赖 `opt-level = "z"`、full LTO 和符号剥离
+  覆盖，当前优先缩短开发迭代时间。此配置调整只做清单/静态检查，不为验证它重新构建；
+  已有 Release 产物仍来自调整前的 profile，后续正常构建才应用新配置。
 - x86/x64 host 从 `resource/caret-probe-{x86,x64}.asm` 生成并嵌入探针，
   需要 MSVC MASM 工具。Rust 构建库校验架构、布局、长度、哈希及无导入/重定位；
   UI-only 与 ARM64 跳过探针，不发布辅助 EXE/DLL。详见[探针说明](../resource/caret-hook-origin.md)。
 
 ## 验证命令
+
+### Web 合入前构建与发布入口核对（2026-12-29）
+
+```powershell
+cargo.exe xtask check --target x86_64-pc-windows-msvc
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/build_scripts.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_script_args.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/license_inventory.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc -UseExistingWasm
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -Target x86_64-pc-windows-msvc --features lua-ui,settings-ui --all-targets --quiet '--' --test-threads=1
+cargo.exe xtask package --target x86_64-pc-windows-msvc --version web-review
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/package_contents.ps1 -Archive target/packages/rime.toy-web-review-windows-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Target x86_64-pc-windows-msvc -Version web-review-ps
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/package_contents.ps1 -Archive target/packages/rime.toy-web-review-ps-windows-x64.zip
+```
+
+- 对齐两个打包入口，均从源码复制 Web 的五个配套文件；CI 每个架构在上传前检查
+  实际 ZIP 中的三应用、Lua/WASM/Web 示例、示例配置来源、许可和 SHA256 sidecar。
+- `xtask check` 与 PowerShell 依赖边界均检查 host 不引入 WebView2、候选和设置包含
+  Web runtime；PowerShell 构建工具检查增加全部 `scripts/*.ps1` 语法解析。
+- PowerShell build/settings/WASM/test 固定 `--target-dir` 到仓库 `target/`，与 xtask
+  一致，防止外部 Cargo 输出配置使复制/打包误取旧文件。空 `-UiFeatures` 不再传空参数。
+- 实际验证：x64 完整 Release 三应用构建通过（WASM 复用既有模块）；完整原生测试
+  245 passed / 8 ignored；xtask/build-support 工具测试共 12 passed / 1 ignored。
+  PowerShell 参数、脚本及许可测试通过；x86/ARM64 依赖图检查通过，未重新编译这两个架构。
+- 两个 x64 打包入口及实际 ZIP 内容检查均通过，产物分别为
+  `target/packages/rime.toy-web-review-windows-x64.zip` 和
+  `target/packages/rime.toy-web-review-ps-windows-x64.zip`；检查包含 Web 五个文件与源码
+  字节一致、配置来自示例、完整许可及校验文件。本机复用已构建的 `target/debug/xtask.exe`
+  执行 Rust 打包，避免因 profile 调整再触发构建；上方列出常规 Cargo 入口。
+- 以上构建完成后撤销 Release 体积优化配置；按要求只做清单和静态检查，未重新构建。
+  本轮打包复用调整前构建产物，不代表新 profile 的体积或耗时测量。
+- GitHub CI 需推送后运行。普通 CI 不要求浏览器 Runtime，不执行 ignored 的真实
+  WebView2 测试，也不执行鼠标操作/像素截图；不把编译和打包通过写成桌面验收。
+
+Web 专项验证在已安装 WebView2 Runtime 的 Windows 环境运行：
+
+```powershell
+cargo.exe test --locked -p rime-toy-ui-core --features lua-ui,settings-ui --lib --target x86_64-pc-windows-msvc shell::webview::tests::real_webview_transparent_background_and_revision_bound_bridge -- --ignored --exact --nocapture --test-threads=1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-settings.ps1 -Executable target/x86_64-pc-windows-msvc/release/rime.toy.settings.exe -WebPreview
+# 15 个既有桌面场景加上 Web；串行执行，期间不要操作桌面。
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-settings-all.ps1 -Executable target/x86_64-pc-windows-msvc/release/rime.toy.settings.exe -WebPreview
+```
+
+异步预览的真实浏览器/桌面测试结果及仍存在的偶发导航超时见
+[迁移状态](ui-migration.md#设置-web-切换卡顿修复2026-12-29)；本轮未重跑完整桌面套件。
+
+### Web 候选窗首版（2026-12-29，Windows x64）
+
+以下命令从 WSL 调用 Windows `cargo.exe`，构建及执行的测试均为 Windows 原生 EXE：
+
+```powershell
+cargo.exe check -p rime-toy-ui -p rime-toy-settings
+cargo.exe test -p rime-toy-ui-core -p rime-toy-ui -p rime-toy-settings -p xtask --features rime-toy-ui-core/lua-ui,rime-toy-ui-core/settings-ui -- --test-threads=1
+cargo.exe test -p rime-toy-ui-core --features lua-ui,settings-ui --lib shell::webview::tests::real_webview_transparent_background_and_revision_bound_bridge -- --ignored --exact --nocapture --test-threads=1
+cargo.exe build -p rime-toy-ui -p rime-toy-settings --release --target x86_64-pc-windows-msvc
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/build_boundaries.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/check-licenses.ps1
+cargo.exe fmt --all -- --check
+```
+
+- UI core：132 passed、2 ignored；设置模型：5 passed；xtask：11 passed、1 ignored。
+  候选应用及其 doctest 构建通过，未新增 host/librime 测试。
+- 单独运行真实 WebView2 测试：1 passed；使用系统 Runtime 和实际 HTML/CSS/JS，
+  隐藏窗口验证透明背景参数、DOM 样式、model→JS→原生动作/尺寸、字面文本显示、
+  前台窗口未改变及窗口销毁，不是可见桌面截图或物理鼠标输入验收。
+- 初次运行曾触发初始化超时；随后定位并修复虚拟目录对 `\\?\` 路径前缀的不兼容。
+  JS 返回 JSON 对 `<` 的 Unicode 转义也已在测试中按 JSON 解码比较。最终测试通过；
+  冷启动耗时与长期运行仍需另测。
+- 候选 UI 与设置程序 x64 Release 构建通过，产物位于
+  `target/x86_64-pc-windows-msvc/release/`。WebView2 不进入 host 的 normal/build 依赖；
+  候选应用仍不包含 librime/CPUI，边界检查通过。
+- 格式、许可证清单检查通过；补齐 WebView2 Rust workspace 许可及原生 SDK loader 声明。
+- 本批未执行 x86/ARM64、完整发布 ZIP、真实输入点选、透明像素合成、跨屏 DPI 或锁屏验收。
+  此首版记录早于设置内嵌预览；当前预览和异步初始化状态见[迁移状态](ui-migration.md#设置-web-切换卡顿修复2026-12-29)。透明区域鼠标穿透仍未实现。
+
+### Web 启动/重启修正（2026-12-29，Windows x64）
+
+```powershell
+cargo.exe test -p rime-toy-ui-core --features lua-ui,settings-ui --lib shell::webview::tests::real_webview_transparent_background_and_revision_bound_bridge -- --ignored --exact --nocapture --test-threads=1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -Target x86_64-pc-windows-msvc -p rime-toy --lib host::ui_process::tests -- --test-threads=1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Release -Target x86_64-pc-windows-msvc -UseExistingWasm
+```
+
+- 真实浏览器测试最终 1 passed，独立临时 profile、固定输入锚点；新增连续三次关闭/重建、
+  `E_ACCESSDENIED` 不请求 legacy 回退及后续刷新成功验证。首次约 3.135 秒，
+  三次重建分别约 2.215/2.143/2.175 秒，不是冷启动或跨进程重启基准。
+- 初版复测曾有两次访问拒绝；未在加入 API 诊断后的运行中再次复现，不能断言具体 API
+  或用户现场原因。保留具体 API 错误和阶段耗时日志供下一次运行定位。
+- host 进程生命周期测试 4 passed、1 ignored，覆盖替换、Job 清理和超时强制退出。
+  未把这些测试当作实际 WebView2 跨进程重启验收。
+- 最终 UI 库回归 132 passed、2 ignored；其中真实 WebView2 测试已按上述命令单独通过。
+  `cargo.exe fmt --all -- --check`、`git diff --check` 与 PowerShell 构建脚本语法检查通过。
+- PowerShell 完整 x64 Release 构建通过：host、候选 UI、设置程序及发布名复制成功，
+  Web 示例已随脚本复制到输出 backend 目录；WASM 复用既有模块，已有输出配置保留。
+- 保留 Windows 原生测试和既有 UI 契约；根目录运行 EXE、用户配置与已复制的插件未覆盖。
+  最新构建输出仍在 `target/x86_64-pc-windows-msvc/release/`，需同时更新 host/UI。
 
 ### Workspace 拆分验证（2026-12-29，Windows x64）
 

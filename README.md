@@ -2,11 +2,13 @@
 
 rime.toy 的 Rust 重构版本，仅面向 Windows，使用 Rime 输入法引擎。主程序负责输入和引擎，独立 UI 进程负责候选窗，通过 named pipe 通信。
 
-**本项目仍处于试验和实现阶段，不保证旧版本兼容。** 重构或功能调整可能改变配置、通信协议及 Lua/WASM 后端接口；项目优先保持当前实现清晰、简单，不为旧接口长期保留兼容层。更新时应同步使用同一版本的主程序、UI、Lua 脚本、WASM 模块及配套清单和资源；自行开发的后端需同步适配当前接口。已有配置请参照新版示例检查并迁移。
+**本项目仍处于试验和实现阶段，不保证旧版本兼容。** 重构或功能调整可能改变配置、通信协议及 Lua/WASM/Web 后端接口；项目优先保持当前实现清晰、简单，不为旧接口长期保留兼容层。更新时应同步使用同一版本的主程序、UI、Lua 脚本、WASM 模块、Web 页面及配套清单和资源；自行开发的后端需同步适配当前接口。已有配置请参照新版示例检查并迁移。
 
 当前支持 WeaselUI 兼容的 `legacy` 后端（DirectComposition / Direct2D / DirectWrite，横排、竖排、竖排文字及全屏布局）、独立的 `win10` 横向候选栏、仿智能 ABC 的 `abc` 后端，以及使用 DirectComposition 支撑的 WinRT XAML Island 的 Windows 11 风格 `eleven` 后端（最低 Windows 10 1903）。host 与 UI 分别使用 TOML 配置，支持字体、主题、方案和应用样式覆盖。
 
 项目仍在迁移中，真实应用、跨 DPI 和桌面交互尚未完成全面验收，TSF 输入服务尚未实现。Lua（mlua）用于受信任本地 UI 脚本，WASM 用于隔离的插件后端。已知兼容问题见[复核报告](docs/legacy-review.md)。
+
+[Web 后端](docs/web-backends.md)支持用 HTML/CSS/JavaScript 定义候选窗，原生窗口底板和网页背景透明，由 CSS 自绘外观。需要系统安装 WebView2 Runtime；示例为 `web:example.web`。
 
 ## 构建运行
 
@@ -27,7 +29,7 @@ target/<target>/release/
 ├── rime.toy.settings.exe # UI 设置，由托盘菜单或手动启动
 ├── rime.dll
 ├── shared/              # 引擎方案与词典
-├── backend/             # Lua/WASM 示例
+├── backend/             # Lua/WASM/Web 示例
 ├── rime.toy.toml         # host 配置
 └── rime.toy.ui.toml      # UI 配置
 ```
@@ -82,7 +84,7 @@ crates/
 └── test-support/
 xtask/          # 构建、测试和打包任务
 tools/          # 独立代码生成与技术验证工程
-examples/       # Lua / WASM 插件示例
+examples/       # Lua / WASM / Web 插件示例
 ```
 
 根目录是虚拟 Cargo workspace，默认成员为 host；完整构建和测试使用 xtask。

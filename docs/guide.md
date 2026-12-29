@@ -13,7 +13,13 @@
 ### 通用 UI 设置窗口
 
 发布包中的 CPUI 设置程序提供“通用 + 各后端”侧栏、动态表单和真实候选窗预览，
-支持 Lua/WASM 插件清单。构建、启动与保存边界见[设置窗口](ui-settings.md)。
+支持 Lua/WASM/Web 插件清单。构建、启动与保存边界见[设置窗口](ui-settings.md)。
+
+### Web 候选窗口
+
+选择 `backend = "web:example.web"` 可使用随包的 HTML/CSS/JS 示例，需要系统已安装
+WebView2 Runtime。设置页支持异步加载的内嵌预览。安装、插件 ABI、透明背景及限制见
+[Web 后端](web-backends.md)。浏览器 Runtime 不包含在发布 ZIP 中。
 
 ### 仿智能 ABC 风格后端
 
@@ -389,7 +395,7 @@ baseline = 96
 
 ### 托盘菜单
 
-右键菜单包含启用/停用、当前输入方案、方案选项、九种候选窗位置、UI 后端选择与目录刷新、日志/共享数据/用户数据/程序目录、三种语言、调试日志、用户数据同步、重新部署、重启 UI、重启整个程序和退出。后端目录包含内置的 legacy、win10、abc、eleven 及发现的 Lua/WASM 插件；不可用项显示原因。左键点击切换 `ascii_mode`。停用会取消组字、隐藏候选、放行按键并显示停用图标；启用状态和调试开关仅在本次进程有效。调试开关向 DebugView 输出逐键处理诊断，不改变 librime 文件日志级别。
+右键菜单包含启用/停用、当前输入方案、方案选项、九种候选窗位置、UI 后端选择与目录刷新、日志/共享数据/用户数据/程序目录、三种语言、调试日志、用户数据同步、重新部署、重启 UI、重启整个程序和退出。后端目录包含内置的 legacy、win10、abc、eleven 及发现的 Lua/WASM/Web 插件；不可用项显示原因。左键点击切换 `ascii_mode`。停用会取消组字、隐藏候选、放行按键并显示停用图标；启用状态和调试开关仅在本次进程有效。调试开关向 DebugView 输出逐键处理诊断，不改变 librime 文件日志级别。
 
 方案选项来自当前 schema 的 `switches`，优先显示 `abbrev`，其次 `states`，缺少标签时使用选项名；`options` 列表按互斥组切换。仅 `default` 的 `switcher/save_options` 所列选项写入 `user` 配置 `var/option/<name>`，由 librime 管理落盘，重建 session 后恢复。过时方案的菜单命令会拒绝。
 
@@ -465,7 +471,14 @@ GitHub Actions 始终从官方 Release 下载。需要 URL 前缀代理时，可
 
 xtask 为子进程设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，不修改当前进程环境，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述任务。原 PS1 入口保留作兼容兜底，完整命令与验证边界见[构建验证](build-validation.md)。
 
-构建任务生成 `rime.toy.exe`、`rime.toy.ui.exe` 和 `rime.toy.settings.exe`，放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。三个应用是独立 Cargo 包，分别为 `rime-toy`、`rime-toy-ui`、`rime-toy-settings`，binary target 与包同名；host crate 仍为 `rime_toy`。任务复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build -p rime-toy-ui --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。默认 UI 启用 Lua，发布包包含内嵌 runtime 及 Lua/WASM 示例，可在后端菜单选择，无需安装 Lua。普通 host 构建不依赖具体 UI 库或 Wasmi；完整回归使用 `cargo xtask test --features lua-ui,settings-ui --all-targets`，默认覆盖全部原生应用和业务库。
+构建任务生成 `rime.toy.exe`、`rime.toy.ui.exe` 和 `rime.toy.settings.exe`，放在同一目录。
+例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。
+三个应用是独立 Cargo 包，分别为 `rime-toy`、`rime-toy-ui`、`rime-toy-settings`，
+binary target 与包同名；host crate 仍为 `rime_toy`。任务复制为上述发布文件名。
+单独构建 UI 可用 `cargo.exe build -p rime-toy-ui --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。
+默认 UI 启用 Lua，发布包包含内嵌 Lua runtime 及 Lua/WASM/Web 示例，无需安装 Lua；
+Web 另需系统 WebView2 Runtime。普通 host 构建不依赖具体 UI 库、Wasmi 或 WebView2。
+完整回归使用 `cargo xtask test --features lua-ui,settings-ui --all-targets`，默认覆盖全部原生应用和业务库。
 
 x86/x64 host 构建需要 MSVC x64/x86 工具中的 `ml.exe`、`ml64.exe` 和 `link.exe`。探针由汇编源码生成并嵌入 host，生成文件只留在 `target`；ARM64 与 UI-only 跳过汇编。详见[探针说明](../resource/caret-hook-origin.md)。
 
@@ -479,9 +492,13 @@ x86/x64 host 构建需要 MSVC x64/x86 工具中的 `ml.exe`、`ml64.exe` 和 `l
 | x64 | `x86_64-pc-windows-msvc` | 运行全量测试 |
 | arm64 | `aarch64-pc-windows-msvc` | 交叉编译测试，不在 x64 runner 上执行 |
 
-三个矩阵任务全部成功后上传 ZIP、源码归档及 SHA-256 校验文件：`rust` 分支推送或手动构建更新 `latest` 滚动预发布，tag 同步指向构建提交，并替换旧附件；推送普通版本 tag（例如 `v0.1.0`）发布同名版本，带后缀的 tag（例如 `v0.1.0-rc1`）标为预发布。正式版本会设为仓库的最新版本。PR 只构建验证和上传 artifacts，不发版。重新运行同一 tag 时更新对应附件。
+三个矩阵任务及独立 UI 协议集成任务全部成功后，发布 ZIP、源码归档及 SHA-256 校验文件：`rust` 分支推送或手动构建更新 `latest` 滚动预发布，tag 同步指向构建提交，并替换旧附件；推送普通版本 tag（例如 `v0.1.0`）发布同名版本，带后缀的 tag（例如 `v0.1.0-rc1`）标为预发布。正式版本会设为仓库的最新版本。PR 只构建验证和上传 artifacts，不发版。重新运行同一 tag 时更新对应附件。
 
 CI 从官方源准备 librime；按矩阵设置 MSVC、Rust target 和 libclang，ARM64 任务补齐对应 C++ 工具。没有执行的 ARM64 测试不记为运行通过。
+
+每个架构在上传前用 `tests/package_contents.ps1` 检查实际 ZIP 的应用、Lua/WASM/Web
+示例、许可、示例配置来源及 SHA256 文件。普通测试不运行标记为 ignored 的真实
+WebView2/交互桌面测试；本地入口和验收范围见[构建验证](build-validation.md)。
 
 本地完成 Release 构建后也可打包：
 
@@ -489,7 +506,7 @@ CI 从官方源准备 librime；按矩阵设置 MSVC、Rust target 和 libclang�
 cargo xtask package --target x86_64-pc-windows-msvc --version v0.1.0
 ```
 
-ZIP 输出到 `target/packages/`。包内包含主程序、UI、匹配架构的运行库、共享方案与词典、示例生成的默认 TOML、文档和 `LICENSE.txt`。打包会检查 EXE/DLL 架构，不携带本地配置、用户词库、日志、PDB 或构建中间文件。
+ZIP 输出到 `target/packages/`。包内包含主程序、候选 UI、设置程序、匹配架构的运行库、Lua/WASM/Web 示例、共享方案与词典、示例生成的默认 TOML、文档和 `LICENSE.txt`。打包会检查 EXE/DLL 架构，不携带本地配置、用户词库、日志、PDB 或构建中间文件。
 
 第三方声明位于 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md) 和 `licenses/`，
 包括锁定的 Cargo 依赖、librime 及其合入组件、方案词典与 OpenCC 数据的许可正文。
@@ -510,11 +527,11 @@ watch_files = ["rime.toy.toml", "rime.toy.ui.toml"]
 
 宿主配置本身始终被监视，即使 `watch_files = []` 也能重新启用 UI 监听。可热重载 `language`、`show_notifications_time`、`position_type`、`app_options` 和 `watch_files`。切换语言/时长时清掉旧的宿主限时提示，保留引擎编码/AUX；位置切换会丢弃旧 caret 缓存并重建所需 worker。定位支持 `mouse` / `auto` 和七种固定工作区位置，亦可从托盘选择。
 
-文件缺失、语法错误或应用规则非法时保留旧配置；数据目录、`rime`、`use_caret_hook` 或未知宿主字段改变时拒绝**整次**重载，日志标记 `HOST CONFIG RELOAD REJECTED` 和需重启字段。请重启整个主程序应用这些变更。新监听/定位资源准备失败也保留旧配置；有效配置被接受后若引擎暂不可用，则记录 `APP OPTIONS RELOAD PENDING` 并继续重试。其他明确列入 watch_files 的文件变化至少去抖 300ms 后触发自动部署；维护/停用期间延后，删除监听取消待处理项。不要监听部署输出，以免反复部署。监视使用修改时间和文件长度，不保证检测到刻意保留这两个属性的修改。IPC 协议为 6，host/UI 需使用同批构建。自动化覆盖配置和规则替换，实际保存后的桌面行为仍待验收。
+文件缺失、语法错误或应用规则非法时保留旧配置；数据目录、`rime`、`use_caret_hook` 或未知宿主字段改变时拒绝**整次**重载，日志标记 `HOST CONFIG RELOAD REJECTED` 和需重启字段。请重启整个主程序应用这些变更。新监听/定位资源准备失败也保留旧配置；有效配置被接受后若引擎暂不可用，则记录 `APP OPTIONS RELOAD PENDING` 并继续重试。其他明确列入 watch_files 的文件变化至少去抖 300ms 后触发自动部署；维护/停用期间延后，删除监听取消待处理项。不要监听部署输出，以免反复部署。监视使用修改时间和文件长度，不保证检测到刻意保留这两个属性的修改。IPC 使用 Protobuf v1，与旧 JSON v6 不兼容，host/UI 需使用同批构建。自动化覆盖配置和规则替换，实际保存后的桌面行为仍待验收。
 
 排查配置未生效：DebugView++ 中查看 `[startup] UI EXECUTABLE` 和 `UI CONFIG` 的实际 EXE/配置路径及生效布局、字号、margin/padding；`source=defaults (file missing)` 表示没有找到配置。`layout.type` 通常优先于兼容布尔值，但 `fullscreen=true` 加竖写标志会强制竖排文字全屏。请修改运行目录内的 `.toml`，不是 `.example` 或另一套 EXE 旁的配置。
 
-`.cargo/config.toml` 为 Windows MSVC 构建启用静态 CRT，两个 EXE 无需额外部署 `vcruntime140.dll`。宿主仍动态链接 `rime.dll`；更换 librime 发行包时需另外检查其运行库依赖。
+`.cargo/config.toml` 为 Windows MSVC 构建启用静态 CRT，三个应用 EXE 无需额外部署 `vcruntime140.dll`。宿主仍动态链接 `rime.dll`；更换 librime 发行包时需另外检查其运行库依赖。
 
 ## 诊断与运行边界
 

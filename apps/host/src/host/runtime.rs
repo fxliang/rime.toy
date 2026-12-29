@@ -318,6 +318,10 @@ impl Runtime {
                 "UI RESTART manual={manual} executable={}",
                 self.ui_executable.display()
             ));
+            // Let WebView2 close its controllers and release its shared user
+            // data directory before launching the replacement UI. start() still
+            // forcibly cleans up a child which exceeds this bounded grace.
+            self.child.shutdown(|| self.host.ui_port().shutdown(), 1500);
             let (name, port) = crate::startup::measure("host.ui.restart.pipe", new_pipe)?;
             let pid = self
                 .child

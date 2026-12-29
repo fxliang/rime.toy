@@ -123,7 +123,10 @@ jobs:
         run: cargo.exe xtask test-wasm --target '${{ matrix.target }}' --use-existing-wasm
 
       - name: Package
-        run: cargo.exe xtask package --target '${{ matrix.target }}' --version $env:PACKAGE_VERSION
+        run: |
+          cargo.exe xtask package --target '${{ matrix.target }}' --version $env:PACKAGE_VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Packaging failed." }
+          & ./tests/package_contents.ps1 -Archive "target/packages/rime.toy-$env:PACKAGE_VERSION-windows-${{ matrix.arch }}.zip"
 
       - uses: actions/upload-artifact@v7
         with:

@@ -12,7 +12,7 @@ if ($Release) { $Profile = "release" }
 Push-Location $Root
 try {
     if (-not $UseExisting) {
-        $Arguments = @("build", "--locked", "--target", "wasm32-unknown-unknown",
+        $Arguments = @("build", "--locked", "--target", "wasm32-unknown-unknown", "--target-dir", (Join-Path $Root "target"),
             "-p", "rime-toy-wasm-horizontal", "-p", "rime-toy-wasm-vertical")
         if ($Release) { $Arguments += "--release" }
         & $Cargo @Arguments

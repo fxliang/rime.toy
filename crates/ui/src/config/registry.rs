@@ -189,11 +189,15 @@ impl Registry {
                     let id = plugin.id();
                     if let Some(previous) = result.entries.iter_mut().find(|entry| entry.id == id) {
                         previous.available = false;
-                        previous.error = Some("duplicate WASM backend ID".into());
+                        previous.error = Some("duplicate backend ID".into());
                         continue;
                     }
                     let error = if plugin.manifest.runtime == "lua" && !cfg!(feature = "lua-ui") {
                         Some("Lua backend requires the lua-ui feature".into())
+                    } else if plugin.manifest.runtime == "web" {
+                        crate::shell::webview::check_available()
+                            .err()
+                            .map(|e| e.to_string())
                     } else {
                         crate::requirements::check_renderer(
                             crate::requirements::Renderer::HwndDirect2D,
@@ -274,7 +278,7 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
         || manifest.name.chars().any(char::is_control)
         || manifest.version.is_empty()
         || manifest.version.len() > 64
-        || !matches!(manifest.runtime.as_str(), "wasm" | "lua")
+        || !matches!(manifest.runtime.as_str(), "wasm" | "lua" | "web")
     {
         return Err(invalid("invalid backend identity or unsupported WASM ABI"));
     }
@@ -285,6 +289,11 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
         return Err(invalid("module must be a relative path inside its backend"));
     }
     let module = directory.join(&manifest.module).canonicalize()?;
+    if manifest.runtime == "web" && !manifest.resources.is_empty() {
+        return Err(invalid(
+            "Web backend uses package-relative URLs; scene resources are unsupported",
+        ));
+    }
     if !module.starts_with(&directory)
         || !module.is_file()
         || fs::metadata(&module)?.len()
@@ -296,7 +305,12 @@ fn load(root: &Path, path: &Path) -> io::Result<Plugin> {
     {
         return Err(invalid("invalid or oversized backend module path"));
     }
-    if manifest.abi_version != rime_toy_ui_sdk::ABI_VERSION {
+    let abi = if manifest.runtime == "web" {
+        crate::backends::web::ABI_VERSION
+    } else {
+        rime_toy_ui_sdk::ABI_VERSION
+    };
+    if manifest.abi_version != abi {
         return Err(invalid(
             "unsupported backend ABI; update host, UI and plugins together",
         ));
@@ -385,6 +399,43 @@ mod tests {
     use super::*;
     const MANIFEST: &str =
         include_str!("../../../../examples/wasm-backends/horizontal/backend.toml");
+
+    #[test]
+    fn web_manifest_has_independent_abi_and_strict_settings() {
+        let fixture = Fixture::new();
+        let manifest = include_str!("../../../../examples/web-backends/example.web/backend.toml");
+        let package = fixture.package("web", manifest, b"");
+        fs::write(package.join("index.html"), "<!doctype html>").unwrap();
+        let root = fixture.0.join("backend").canonicalize().unwrap();
+        let plugin = load(&root, &package).unwrap();
+        assert_eq!(plugin.id(), "web:example.web");
+        assert_eq!(
+            plugin.settings(&serde_json::json!({})).unwrap()["font_size"],
+            16.0
+        );
+        assert!(
+            plugin
+                .settings(&serde_json::json!({"renderer":"hwnd_direct2d"}))
+                .is_err()
+        );
+        assert!(
+            plugin
+                .settings(&serde_json::json!({"font_size":100}))
+                .is_err()
+        );
+        fs::write(
+            package.join("backend.toml"),
+            manifest.replace("abi_version = 1", "abi_version = 2"),
+        )
+        .unwrap();
+        assert!(load(&root, &package).is_err());
+        fs::write(
+            package.join("backend.toml"),
+            manifest.replace("index.html", "../index.html"),
+        )
+        .unwrap();
+        assert!(load(&root, &package).is_err());
+    }
 
     #[test]
     fn image_resources_are_explicit_bounded_and_package_relative() {
