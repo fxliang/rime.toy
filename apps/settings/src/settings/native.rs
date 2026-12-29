@@ -56,6 +56,25 @@ const TBM_GETPOS: u32 = WM_USER;
 const WINDOW_CLASS: PCWSTR = w!("rime.toy.settings.native");
 const PANE_CLASS: PCWSTR = w!("rime.toy.settings.form");
 
+fn sidebar_rows(pages: &[Page]) -> Vec<usize> {
+    let mut entries: Vec<_> = pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            (
+                page.id.contains(':'),
+                page.title.to_lowercase(),
+                &page.id,
+                index + 1,
+            )
+        })
+        .collect();
+    entries.sort();
+    let mut rows = vec![0];
+    rows.extend(entries.into_iter().map(|(_, _, _, page)| page));
+    rows
+}
+
 struct Loaded {
     draft: Draft,
     pages: Vec<Page>,
@@ -506,25 +525,38 @@ impl Settings {
     fn fill_sidebar(&self) {
         let _redraw = RedrawGuard::new(self.sidebar);
         send(self.sidebar, LB_RESETCONTENT, 0);
-        self.add_string(self.sidebar, "通用");
-        for page in &self.pages {
-            self.add_string(
-                self.sidebar,
-                &format!(
-                    "{}{}",
-                    page.title,
-                    if page.error.is_some() {
-                        " · 不可用"
-                    } else if page.id == self.draft.selected() {
-                        " · 使用中"
-                    } else {
-                        ""
-                    }
-                ),
-            );
+        for row in sidebar_rows(&self.pages) {
+            match row {
+                0 => self.add_string(self.sidebar, "通用"),
+                index => {
+                    let page = &self.pages[index - 1];
+                    self.add_string(
+                        self.sidebar,
+                        &format!(
+                            "{}{}",
+                            page.title,
+                            if page.error.is_some() {
+                                " · 不可用"
+                            } else if page.id == self.draft.selected() {
+                                " · 使用中"
+                            } else {
+                                ""
+                            }
+                        ),
+                    );
+                }
+            }
         }
-        send(self.sidebar, LB_SETCURSEL, self.page);
+        self.select_sidebar_page();
         send(self.sidebar, LB_SETITEMHEIGHT, scale(30, self.dpi) as usize);
+    }
+    fn select_sidebar_page(&self) {
+        if let Some(index) = sidebar_rows(&self.pages)
+            .iter()
+            .position(|page| *page == self.page)
+        {
+            send(self.sidebar, LB_SETCURSEL, index);
+        }
     }
     fn row(
         &mut self,
@@ -1136,15 +1168,18 @@ impl Settings {
         }
         match id {
             SIDEBAR if notification == LBN_SELCHANGE => {
-                let page = send(self.sidebar, LB_GETCURSEL, 0).max(0) as usize;
+                let selected = send(self.sidebar, LB_GETCURSEL, 0);
+                let page = usize::try_from(selected)
+                    .ok()
+                    .and_then(|index| sidebar_rows(&self.pages).get(index).copied());
                 if !self.errors.is_empty() {
                     self.status("请先修正当前页无效的输入。");
-                    send(self.sidebar, LB_SETCURSEL, self.page);
-                } else if page <= self.pages.len() && page != self.page {
+                } else if let Some(page) = page.filter(|page| *page != self.page) {
                     self.page = page;
                     self.scroll = 0;
                     self.build_form()?;
                 }
+                self.select_sidebar_page();
             }
             SAVE if notification == BN_CLICKED => {
                 if !self.errors.is_empty() {
@@ -1933,6 +1968,43 @@ const VK_TAB_CODE: usize = 9;
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sidebar_page(id: &str, title: &str) -> Page {
+        Page {
+            id: id.into(),
+            title: title.into(),
+            schema: None,
+            values: Vec::new(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn sidebar_groups_sort_names_and_keep_original_page_mapping() {
+        let pages = [
+            sidebar_page("web:z", "Zebra"),
+            sidebar_page("win10", "Windows 10"),
+            sidebar_page("wasm:b", "alpha"),
+            sidebar_page("legacy", "Legacy"),
+            sidebar_page("lua:a", "Alpha"),
+            sidebar_page("abc", "ABC"),
+            sidebar_page("invalid:6", "Broken"),
+        ];
+        let rows = sidebar_rows(&pages);
+        assert_eq!(rows, [0, 6, 4, 2, 5, 3, 7, 1]);
+        let mut mapped = rows.clone();
+        mapped.sort();
+        assert_eq!(mapped, (0..=pages.len()).collect::<Vec<_>>());
+        assert_eq!(pages[0].id, "web:z");
+    }
+
+    #[test]
+    fn sidebar_has_only_page_rows() {
+        assert_eq!(sidebar_rows(&[]), [0]);
+        for id in ["legacy", "lua:only"] {
+            assert_eq!(sidebar_rows(&[sidebar_page(id, "Only")]), [0, 1]);
+        }
+    }
+
     #[test]
     fn loader_poll_never_waits_and_reports_worker_exit() {
         let (sender, receiver) = mpsc::sync_channel(1);
