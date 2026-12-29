@@ -68,6 +68,53 @@ fn action(text: String, command: Command, checked: bool, enabled: bool) -> Item 
         enabled,
     }
 }
+fn backend_items(snapshot: &Snapshot) -> Vec<Item> {
+    let t = |values| text(&snapshot.language, values);
+    let mut backends: Vec<_> = snapshot
+        .backends
+        .iter()
+        .map(|backend| {
+            let label = match backend.id.as_str() {
+                "legacy" => t(["Legacy", "Legacy（兼容）", "Legacy（相容）"]),
+                "abc" => t(["ABC", "智能 ABC", "智慧 ABC"]),
+                _ => backend.name.clone(),
+            };
+            // Plugin IDs are runtime-qualified, including invalid discovery entries.
+            let plugin = backend.id.contains(':');
+            (plugin, label.to_lowercase(), label, backend)
+        })
+        .collect();
+    backends.sort_by(|a, b| (&a.0, &a.1, &a.3.id).cmp(&(&b.0, &b.1, &b.3.id)));
+    let mut items = Vec::new();
+    let mut previous_group = None;
+    for (plugin, _, label, backend) in backends {
+        if previous_group.is_some_and(|previous| previous != plugin) {
+            items.push(Item::Separator);
+        }
+        let label = if let Some(error) = &backend.error {
+            format!("{label} ({error})")
+        } else {
+            label
+        };
+        items.push(action(
+            label,
+            Command::Backend(backend.id.clone()),
+            snapshot.backend == backend.id,
+            backend.available,
+        ));
+        previous_group = Some(plugin);
+    }
+    if !items.is_empty() {
+        items.push(Item::Separator);
+    }
+    items.push(action(
+        t(["Refresh backends", "刷新后端列表", "重新整理後端清單"]),
+        Command::RefreshBackends,
+        false,
+        true,
+    ));
+    items
+}
 pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
     use Command::*;
     let t = |values| text(&snapshot.language, values);
@@ -138,37 +185,7 @@ pub(super) fn items(snapshot: &Snapshot) -> Vec<Item> {
         Item::Submenu(t(["Position", "候选窗位置", "候選窗位置"]), positions),
         Item::Submenu(
             t(["UI backend", "UI 后端", "UI 後端"]),
-            snapshot
-                .backends
-                .iter()
-                .map(|backend| {
-                    let label = match backend.id.as_str() {
-                        "legacy" => t(["Legacy", "Legacy（兼容）", "Legacy（相容）"]),
-                        "abc" => t(["ABC", "智能 ABC", "智慧 ABC"]),
-                        _ => backend.name.clone(),
-                    };
-                    let label = if let Some(error) = &backend.error {
-                        format!("{label} ({error})")
-                    } else {
-                        label
-                    };
-                    action(
-                        label,
-                        Backend(backend.id.clone()),
-                        snapshot.backend == backend.id,
-                        backend.available,
-                    )
-                })
-                .chain([
-                    Item::Separator,
-                    action(
-                        t(["Refresh backends", "刷新后端列表", "重新整理後端清單"]),
-                        RefreshBackends,
-                        false,
-                        true,
-                    ),
-                ])
-                .collect(),
+            backend_items(snapshot),
         ),
         Item::Separator,
         action(
@@ -315,6 +332,99 @@ mod tests {
         }
         out
     }
+    #[test]
+    fn backend_groups_sort_by_name_and_preserve_state() {
+        let mut snapshot = snapshot();
+        snapshot.backend = "lua:a".into();
+        snapshot.backends = [
+            ("web:z", "zebra"),
+            ("win10", "Windows 10"),
+            ("wasm:b", "alpha"),
+            ("legacy", "Legacy"),
+            ("lua:a", "Alpha"),
+            ("abc", "ABC"),
+            ("invalid:6", "Broken"),
+        ]
+        .map(|(id, name)| crate::protocol::view::BackendEntry {
+            id: id.into(),
+            name: name.into(),
+            available: id != "invalid:6",
+            error: (id == "invalid:6").then(|| "bad manifest".into()),
+        })
+        .into();
+        let menu = backend_items(&snapshot);
+        let order: Vec<_> = menu
+            .iter()
+            .map(|item| match item {
+                Item::Separator => "|",
+                Item::Action {
+                    command: Command::Backend(id),
+                    ..
+                } => id.as_str(),
+                Item::Action {
+                    command: Command::RefreshBackends,
+                    ..
+                } => "refresh",
+                _ => panic!("unexpected backend menu item"),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "abc",
+                "legacy",
+                "win10",
+                "|",
+                "lua:a",
+                "wasm:b",
+                "invalid:6",
+                "web:z",
+                "|",
+                "refresh"
+            ]
+        );
+        assert!(flatten(&menu).iter().any(|(command, checked, enabled)| {
+            **command == Command::Backend("lua:a".into()) && *checked && *enabled
+        }));
+        assert!(menu.iter().any(|item| matches!(item,
+            Item::Action { text, enabled: false, checked: false, .. }
+                if text == "Broken (bad manifest)"
+        )));
+        // Sorting is presentation-only, not a mutation of the received snapshot.
+        assert_eq!(snapshot.backends[0].id, "web:z");
+    }
+
+    #[test]
+    fn backend_groups_do_not_add_empty_group_separators() {
+        for ids in [vec![], vec!["legacy"], vec!["lua:only"]] {
+            let mut snapshot = snapshot();
+            snapshot.backends.clear();
+            snapshot
+                .backends
+                .extend(ids.iter().map(|id| crate::protocol::view::BackendEntry {
+                    id: (*id).into(),
+                    name: (*id).into(),
+                    available: true,
+                    error: None,
+                }));
+            let menu = backend_items(&snapshot);
+            assert!(!matches!(menu.first(), Some(Item::Separator)));
+            assert_eq!(
+                menu.iter()
+                    .filter(|item| matches!(item, Item::Separator))
+                    .count(),
+                usize::from(!ids.is_empty())
+            );
+            assert!(matches!(
+                menu.last(),
+                Some(Item::Action {
+                    command: Command::RefreshBackends,
+                    ..
+                })
+            ));
+        }
+    }
+
     #[test]
     fn menu_snapshot_contains_all_actions_checked_state_and_gates_engine_work_during_maintenance() {
         let mut snapshot = snapshot();
