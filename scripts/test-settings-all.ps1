@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$Executable,
-    [switch]$WebPreview
+    [switch]$NoRedirect
 )
 
 # Desktop interaction must be serialized. Each child gets its own isolated config.
@@ -10,21 +10,15 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Output = Join-Path $Root ("target\settings-suite-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $Output | Out-Null
 $Results = @()
-$Cases = @("Default", "Native", "Scroll", "ScrollOverlap", "Legacy", "Previews",
-    "PreviewLayout", "PageWheel", "WheelPosition", "Lifecycle", "PluginPaint",
-    "FixedWindow", "PreviewBackground", "TransparentPreview", "ConfigTemplate")
-if ($WebPreview) { $Cases += "WebPreview" }
+$Cases = @("Native", "StartupOnly", "AsyncLoading", "PaintRegression")
 foreach ($Case in $Cases) {
     Write-Host "Settings smoke: $Case"
     $Arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         (Join-Path $PSScriptRoot "test-settings.ps1"), "-Executable", $Executable)
-    if ($Case -eq "ConfigTemplate") {
-        $Arguments += @("-ConfigTemplate", (Join-Path $Root "rime.toy.ui.toml.example"), "-FixedWindow")
-    } elseif ($Case -eq "ScrollOverlap") {
-        $Arguments += @("-Scroll", "-Overlap")
-    } elseif ($Case -ne "Default") {
+    if ($Case -ne "Native") {
         $Arguments += "-$Case"
     }
+    if ($NoRedirect) { $Arguments += "-NoRedirect" }
     $Log = Join-Path $Output "$Case.log"
     $ErrorActionPreference = "Continue"
     try {

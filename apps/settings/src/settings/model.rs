@@ -62,31 +62,15 @@ impl Draft {
         self.document.to_string() != self.original.as_deref().unwrap_or("")
     }
 
+    #[cfg(test)]
     pub fn field(&self, backend: &str, field: &SettingsField) -> io::Result<EditorValue> {
-        let config = self.config()?;
-        let effective = if backend == "legacy" {
-            Some(legacy_values(&config)?)
-        } else {
-            None
-        };
-        let raw = effective
-            .as_ref()
-            .or_else(|| config.backends.get(backend))
-            .and_then(|table| {
-                // Plugin keys are literal manifest keys; builtin schemas use dotted paths.
-                if backend.starts_with("lua:")
-                    || backend.starts_with("wasm:")
-                    || backend.starts_with("web:")
-                {
-                    table.get(&field.key)
-                } else {
-                    field
-                        .key
-                        .split('.')
-                        .try_fold(table, |node, part| node.get(part))
-                }
-            });
-        EditorValue::from_field(field, raw)
+        Ok(self.fields(backend, std::slice::from_ref(field))?.remove(0))
+    }
+
+    /// Resolve a page snapshot once, not once per field. In particular legacy
+    /// role inheritance and font aliases must all come from the same snapshot.
+    pub fn fields(&self, backend: &str, fields: &[SettingsField]) -> io::Result<Vec<EditorValue>> {
+        fields_from_config(&self.config()?, backend, fields)
     }
 
     pub fn set(&mut self, backend: &str, key: &str, value: &EditorValue) -> io::Result<()> {
@@ -304,6 +288,39 @@ fn legacy_values(config: &UiConfig) -> io::Result<toml::Value> {
     Ok(effective)
 }
 
+fn fields_from_config(
+    config: &UiConfig,
+    backend: &str,
+    fields: &[SettingsField],
+) -> io::Result<Vec<EditorValue>> {
+    let effective = if backend == "legacy" {
+        Some(legacy_values(config)?)
+    } else {
+        None
+    };
+    let table = effective.as_ref().or_else(|| config.backends.get(backend));
+    fields
+        .iter()
+        .map(|field| {
+            // Plugin keys are literal manifest keys; builtin schemas use dotted paths.
+            let raw = table.and_then(|table| {
+                if backend.starts_with("lua:")
+                    || backend.starts_with("wasm:")
+                    || backend.starts_with("web:")
+                {
+                    table.get(&field.key)
+                } else {
+                    field
+                        .key
+                        .split('.')
+                        .try_fold(table, |node, part| node.get(part))
+                }
+            });
+            EditorValue::from_field(field, raw)
+        })
+        .collect()
+}
+
 fn set(item: &mut Item, path: &[&str], value: Value) -> io::Result<()> {
     if item.is_none() {
         *item = Item::Table(Table::new());
@@ -445,12 +462,15 @@ pub struct Page {
 }
 
 pub fn pages(draft: &Draft) -> io::Result<Vec<Page>> {
+    let start = std::time::Instant::now();
     let registry = Registry::discover(&draft.path)?;
+    super::trace_since(start, "registry discovered");
     let config = draft.config()?;
     registry
         .entries
         .iter()
         .map(|entry| {
+            let start = std::time::Instant::now();
             let mut schema = if entry.id.starts_with("lua:")
                 || entry.id.starts_with("wasm:")
                 || entry.id.starts_with("web:")
@@ -466,12 +486,13 @@ pub fn pages(draft: &Draft) -> io::Result<Vec<Page>> {
             }
             let values: io::Result<Vec<_>> = schema
                 .as_ref()
-                .map(|s| s.fields.iter().map(|f| draft.field(&entry.id, f)).collect())
+                .map(|s| fields_from_config(&config, &entry.id, &s.fields))
                 .unwrap_or(Ok(Vec::new()));
             let (values, error) = match values {
                 Ok(v) => (v, entry.error.clone()),
                 Err(e) => (Vec::new(), Some(e.to_string())),
             };
+            super::trace_since(start, &format!("page {} values", entry.id));
             Ok(Page {
                 id: entry.id.clone(),
                 title: entry.name.clone(),

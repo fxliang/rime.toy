@@ -60,6 +60,20 @@ function Initialize-Librime { param($Settings) }
     & $Runner -Target x86_64-pc-windows-msvc -p rime-toy-transport --lib
     Assert-CargoArgs @("test", "--locked", "--target", "x86_64-pc-windows-msvc",
         "-p", "rime-toy-transport", "--lib")
+    Copy-Item (Join-Path $Root "scripts\test-settings.ps1") (Join-Path $Scratch "scripts\test-settings.ps1")
+    @'
+param([string]$Executable, [switch]$NoRedirect, [switch]$StartupOnly, [switch]$AsyncLoading, [switch]$PaintRegression)
+$Capture.Settings = @{} + $PSBoundParameters
+'@ | Set-Content (Join-Path $Scratch "scripts\test-settings-native.ps1")
+    foreach ($Case in @("Native", "StartupOnly", "AsyncLoading", "PaintRegression")) {
+        $Arguments = @{ Executable = "a path with spaces\settings.exe"; NoRedirect = $true }
+        if ($Case -ne "Native") { $Arguments[$Case] = $true }
+        & (Join-Path $Scratch "scripts\test-settings.ps1") @Arguments
+        if ($Capture.Settings.Count -ne $Arguments.Count) { throw "Settings wrapper changed argument count: $Case" }
+        foreach ($Key in $Arguments.Keys) {
+            if ($Capture.Settings[$Key] -ne $Arguments[$Key]) { throw "Settings wrapper did not forward $Key in $Case" }
+        }
+    }
     Write-Host "Test-script argument forwarding checks passed."
 } finally {
     $env:LIBRIME_INCLUDE_DIR = $SavedInclude

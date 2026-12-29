@@ -347,7 +347,6 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
                 && !matches!(
                     name,
                     "rime-toy-ui-core"
-                        | "cpui"
                         | "rime-toy-ui-sdk"
                         | "windows-bindgen"
                         | "windows-rdl"
@@ -371,10 +370,6 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
         !packages.contains("librime-sys"),
         "UI includes the Rime engine"
     );
-    ensure!(
-        !packages.contains("cpui"),
-        "Candidate UI includes the settings toolkit"
-    );
     for required in ["wasmi", "rime-toy-ui-sdk", "mlua", "webview2-com"] {
         ensure!(packages.contains(required), "UI is missing {required}");
     }
@@ -389,10 +384,12 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
             "Settings depends on {forbidden}"
         );
     }
-    ensure!(
-        settings_packages.contains("cpui"),
-        "Settings toolkit is missing"
-    );
+    for required in ["windows", "wasmi", "rime-toy-ui-sdk", "mlua"] {
+        ensure!(
+            settings_packages.contains(required),
+            "Settings is missing {required}"
+        );
+    }
     ensure!(
         settings_packages.contains("webview2-com"),
         "Settings Web preview runtime is missing"

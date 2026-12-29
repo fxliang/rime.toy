@@ -13,7 +13,7 @@ Rust 重构位于 `rime.toy` 仓库的 `rust` 分支。该分支具有独立根�
 | --- | --- |
 | `apps/host` | `rime-toy`（crate `rime_toy`）：host、librime adapter、引擎集成测试 |
 | `apps/candidate` | `rime-toy-ui`：候选 UI 进程装配、消息循环 |
-| `apps/settings` | `rime-toy-settings`：CPUI 设置窗口、草稿模型、本地预览 |
+| `apps/settings` | `rime-toy-settings`：Win32 设置窗口、草稿模型、本地预览 |
 | `crates/protocol` | `rime-toy-protocol`：业务 model/action/port，复用图形契约的基础几何类型 |
 | `crates/transport` | `rime-toy-transport`：Protobuf 编解码、本地通道、named pipe；生成代码在 `src/generated` |
 | `crates/ui` | `rime-toy-ui-core`：共享 shell、backend、renderer、runtime 和配置服务 |
@@ -21,13 +21,13 @@ Rust 重构位于 `rime.toy` 仓库的 `rust` 分支。该分支具有独立根�
 | `crates/platform` | 共享 DPI、图标资源和启动诊断 |
 | `crates/build-support` / `crates/test-support` | 构建资源与探针辅助 / 仅测试使用的子进程和信号文件夹具 |
 | `xtask` | workspace 开发任务 |
-| `tools` | 独立 workspace：协议生成器、IPC 实验、CPUI 原型 |
+| `tools` | 独立 workspace：协议生成器、IPC 实验及历史复核工具 |
 | `examples` | Lua 示例，以及加入主 workspace 的两个 WASM 示例 |
 
 UI 库内部：`shell/` 持有 renderer、管理后端切换与恢复；`runtime/` 提供插件执行环境；
 `backends/` 负责输入法适配、布局与交互；`renderers/` 负责呈现；
 `config/{mod,registry,schema}.rs` 管配置、插件发现与设置契约。
-候选应用和设置应用共同依赖 UI 库，互不依赖；CPUI 只进入设置应用。
+候选应用和设置应用共同依赖 UI 库，互不依赖；设置表单使用系统 Win32 控件。
 host 的 UI 库依赖仅用于测试，不进入普通 host 构建。
 
 应用各自的 `build.rs` 调用共享构建辅助库嵌入图标和 manifest；host 独占 caret 探针构建，

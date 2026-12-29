@@ -14,11 +14,10 @@ settings-ui = ["rime-toy-ui-core/settings-ui"]
 rime-toy-protocol.workspace = true
 rime-toy-platform.workspace = true
 rime-toy-ui-core = { workspace = true, features = ["settings-ui"] }
-cpui.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 serde_json.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_UI_Controls", "Win32_System_SystemServices"] }
 
 [build-dependencies]
 rime-toy-build-support.workspace = true

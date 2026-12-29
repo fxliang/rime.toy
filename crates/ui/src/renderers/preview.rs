@@ -25,7 +25,7 @@ pub fn set_target(target: Option<Target>) {
     }
 }
 
-/// CPUI owns this thread's event loop, so preview paints cannot rely on the
+/// Settings owns this thread's event loop, so preview paints cannot rely on the
 /// candidate process's PostThreadMessage consumer.
 pub fn request_repaint() -> bool {
     if !embedded() {

@@ -18,6 +18,15 @@ try {
         $null = [System.Management.Automation.Language.Parser]::ParseFile($Script.FullName, [ref]$Tokens, [ref]$Errors)
         if ($Errors.Count) { throw "PowerShell syntax errors in $($Script.Name): $Errors" }
     }
+    # The Win32 frontend requires themed common controls on every target.
+    # Validate the source input, not a developer machine's existing EXE.
+    $Manifest = Join-Path $Root "apps\settings\resource\controls.manifest"
+    $Xml = [xml](Get-Content $Manifest -Raw)
+    $Controls = $Xml.assembly.dependency.dependentAssembly.assemblyIdentity
+    Assert-Equal $Controls.name "Microsoft.Windows.Common-Controls"
+    Assert-Equal $Controls.version "6.0.0.0"
+    Assert-Equal $Controls.processorArchitecture "*"
+    Assert-Equal $Controls.publicKeyToken "6595b64144ccf1df"
     $Url = "https://github.com/rime/librime/releases/download/1.19.0"
     $env:CI = $null
     $env:GITHUB_ACTIONS = $null
@@ -67,7 +76,7 @@ try {
     $Rejected = $false
     try { Get-LibrimeSettings -Root $Root -Target "armv7-pc-windows-msvc" } catch { $Rejected = $true }
     if (-not $Rejected) { throw "Accepted an unsupported target" }
-    Write-Host "Build-script checks passed: official source, local-only proxy, target isolation, and DLL architecture."
+    Write-Host "Build-script checks passed: common-controls manifest, official source, local-only proxy, target isolation, and DLL architecture."
 } finally {
     $env:CI = $SavedCI
     $env:GITHUB_ACTIONS = $SavedActions

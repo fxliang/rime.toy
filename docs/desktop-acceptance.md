@@ -1,10 +1,11 @@
 # 桌面验收清单
 
-2026-12-24，第三十七批。以下未勾选项均**未做桌面验收**。用户已确认 UI 配置监视、普通竖排 `vertical_right_to_left` 和第三十六批现场反序上下键修复；其余组合仍按本表记录。
+以下待验收项均**未完成桌面验收**。已有用户确认覆盖 UI 配置监视、普通竖排
+`vertical_right_to_left` 和反序上下键；不据此扩大其他组合的通过范围。
 
 ## 准备
 
-- 使用 `target/release/` 中同批 host/UI（IPC 6），退出旧主程序后再启动这一目录的 host；UI 由 host 启动。
+- 使用 `target/<target>/release/` 中同批 host/UI（[Protobuf v1](ipc-ui-v1.md)），退出旧主程序后再启动这一目录的 host；UI 由 host 启动。
 - 备份自己将修改的两份 TOML；只编辑当前 EXE 旁文件，合并已有表，不重复声明 TOML 表。本清单不自动覆盖根目录 EXE 或用户配置。
 - 记录 Windows 版本、程序版本/路径、方案、前景程序、显示器/DPI。用 DebugView++ 或现有日志观察 `HOST CONFIG`、`UI CONFIG`、`APPLICATION`、部署及错误记录。
 - 跨屏项目准备 100/150/200% DPI，尽量包含负坐标副屏。`click_to_capture` 会替换剪贴板，应先保存需要的内容。

@@ -75,5 +75,5 @@
 阴影共用角标。同步修复短条使用错误半径、重复 padding、候选描边缩进、阴影留白
 及透明阴影截图裁剪。默认圆角现在采用原版 0.382 控制点 Bézier；原有圆弧和连续
 曲率可显式选择。实现入口为 `legacy/rounding.rs`、`legacy/layout.rs` 和
-`renderers/direct_composition.rs`。测试与剩余限制见[迁移状态](ui-migration.md#legacy-对标修复2026-12-29)。
+`renderers/direct_composition.rs`。测试与剩余限制见[迁移状态](ui-migration.md#验证状态)。
 尚未完成真实新旧像素对比，不能将隐藏窗口路径/呈现测试写成桌面外观验收通过。

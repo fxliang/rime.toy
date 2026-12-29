@@ -26,7 +26,6 @@ rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk" }
 rime-toy-build-support = { path = "crates/build-support" }
 windows-bindgen = "0.101"
 windows-rdl = "0.101"
-cpui = "=0.4.3"
 windows-numerics = "0.101"
 windows-core = "0.101"
 windows-collections = "0.101"

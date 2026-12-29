@@ -88,6 +88,8 @@ def main():
     parser.add_argument("--refresh-upstream", action="store_true")
     parser.add_argument("--refresh-cargo-roots", action="store_true",
                         help="Fetch omitted Cargo workspace license texts at archive VCS revisions")
+    parser.add_argument("--prune-cargo-roots", action="store_true",
+                        help="Remove unchanged workspace license snapshots for crates no longer in Cargo.lock")
     args = parser.parse_args()
     if args.refresh_upstream:
         refresh_upstream()
@@ -236,6 +238,18 @@ def main():
         )
         for filename, text in texts:
             sections.append(f"\n--- {filename} ---\n{text}\n")
+    if args.prune_cargo_roots:
+        locked = {f"{package['name']}-{package['version']}" for package in packages}
+        for identity in sorted(cargo_roots.keys() - locked):
+            entry = cargo_roots[identity]
+            if entry["output"] != f"cargo-roots/{identity}.txt":
+                raise RuntimeError(f"{identity}: unexpected snapshot path; review manually")
+            path = LICENSES / entry["output"]
+            if digest(path) != entry["sha256"]:
+                raise RuntimeError(f"{identity}: modified license snapshot; refusing to remove")
+            path.unlink()
+            del cargo_roots[identity]
+        write(roots_file, json.dumps(cargo_roots, indent=2, sort_keys=True) + "\n")
     write(LICENSES / "rust.md", "\n".join(table) + "\n")
     write(LICENSES / "rust.txt", "".join(sections))
 

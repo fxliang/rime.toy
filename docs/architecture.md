@@ -18,11 +18,14 @@ WebView2 不作为 Lua/WASM scene 的可选 renderer。
 默认 host 构建不包含 Wasmi、UI SDK 或 XAML 绑定生成依赖。
 最低系统版本由 renderer 声明并在创建前检查，Lua/WASM 按所选 renderer 检查门槛。
 
-通用设置窗口是 `apps/settings` 中的独立 CPUI 程序，其 UI 库依赖启用 `settings-ui` 预览支持，
+通用设置窗口是 `apps/settings` 中的独立 Win32 程序，其 UI 库依赖启用 `settings-ui` 预览支持，
 读取 UI registry/schema，在内存中编辑 TOML 草稿，校验修改页和选中后端后原子保存。
+默认 Win32 前端启动及重新载入时，由后台线程读取/解析配置、发现插件并生成分页数据，
+同一份解析快照批量解析字段；UI 消息循环用非阻塞通道取回结果并创建/刷新控件。
+加载期间关闭不等待 worker；重载失败保留原草稿，HWND、COM 和真实预览仍只在 UI STA 使用。
 预览在设置窗口同一 UI STA 使用同一 `BackendConfig` 和原生 renderer，只消费本地样例 model，
 不连接 host、不产生引擎动作；保存后的运行时更新沿用文件监视通道。
-CPUI 不进入常规 host/候选 UI 构建，界面与验证边界见[设置窗口](ui-settings.md)。
+设置应用不进入常规 host/候选 UI 构建，界面与验证边界见[设置窗口](ui-settings.md)。
 
 TSF、多客户端输入、服务化和未来双向异步扩展统一见
 [首版 IPC 协议总体规划](ipc-protocol-v1.md)，阶段产物与验收见 [实施计划](ipc-service-plan.md)。其中 host↔UI 子集已按 [UI Protobuf v1 契约](ipc-ui-v1.md) 接入，输入/TSF/建议流仍为后续规划。
@@ -36,7 +39,7 @@ TSF、多客户端输入、服务化和未来双向异步扩展统一见
 ```text
 apps/host      → protocol + transport + platform
 apps/candidate → ui + protocol + transport + platform
-apps/settings  → ui + protocol + platform + CPUI
+apps/settings  → ui + protocol + platform + Win32
 ui             → protocol + ui-graphics + ui-wasm-sdk + platform
 transport      → protocol + platform
 protocol       → ui-graphics（基础几何）

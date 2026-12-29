@@ -31,11 +31,9 @@ WebView2 SDK 1.0.3650.58 的原生 loader 适用
 [Microsoft SDK 许可](licenses/native/webview2-sdk.txt)，保留其版权和分发条款。
 WebView2 Runtime 由用户系统提供，不随本项目 ZIP 分发，适用 Microsoft 的许可条款。
 
-可选设置程序使用 CPUI 0.4.3（Apache-2.0）及其传递依赖；
-许可正文并入上述 Cargo 完整声明。未随 crate 发布的 workspace 根目录许可
-按 crate 的 VCS 提交另行收录，来源和校验摘要见
-[cargo-roots.json](licenses/cargo-roots.json)；可选 MIT/Apache 依赖选择 MIT，
-Apache-only 的 accesskit_winit 保留 Apache-2.0。
+设置程序使用系统 Win32 控件，复用候选 UI 的 Lua/WASM/Web 预览依赖。
+未随 crate 发布的 workspace 根目录许可按 crate 的 VCS 提交另行收录，
+来源和校验摘要见 [cargo-roots.json](licenses/cargo-roots.json)。
 
 ## librime and embedded native components
 

@@ -16,7 +16,8 @@ use windows::Win32::{
     Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::{
         BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
-        PAINTSTRUCT, RDW_INVALIDATE, RDW_NOCHILDREN, RDW_NOERASE, RedrawWindow, ScreenToClient,
+        PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RDW_NOCHILDREN,
+        RDW_NOERASE, RedrawWindow, ScreenToClient,
     },
     System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
     UI::WindowsAndMessaging::*,
@@ -68,13 +69,27 @@ impl Preview {
     }
 
     pub fn send(&mut self, request: Request) -> bool {
-        // Apply after CPUI finishes laying out this frame's preview region.
+        // Apply after the frontend finishes laying out the preview region.
         self.pending = Some(request);
         true
     }
 
     pub fn is_loading(&self) -> bool {
         self.loading.is_some()
+    }
+
+    pub fn suspend(&mut self) {
+        self.pending = None;
+        self.loading = None;
+        self.backend = None;
+        self.last_model = None;
+        self.request = None;
+        self.key.clear();
+        if let Some(pane) = &self.pane {
+            unsafe {
+                let _ = ShowWindow(pane.0, SW_HIDE);
+            }
+        }
     }
 
     fn apply(&mut self, request: Request) -> Result<(), Box<dyn std::error::Error>> {
@@ -98,7 +113,7 @@ impl Preview {
         Ok(())
     }
 
-    /// Called by CPUI's periodic frame so focus, placement and theme update
+    /// Called by the frontend's periodic tick so focus, placement and theme update
     /// without a second native input queue or a cross-thread HWND parent.
     pub fn refresh(&mut self) {
         crate::ui::renderers::hide_detached_xaml_windows();
@@ -180,7 +195,7 @@ impl Preview {
             view.repaint()?;
         }
         while crate::ui::renderers::input::take_with_surface().is_some() {}
-        // CPUI owns the loop and does not consume the candidate WM_WEB thread
+        // The frontend owns the loop and does not consume the candidate WM_WEB thread
         // message. Poll browser size/failure notifications each preview frame;
         // preview actions are deliberately never sent to an input engine.
         let _ = view.drain_web_actions()?;
@@ -268,8 +283,9 @@ impl Pane {
                 let _ = ShowWindow(self.0, if request.enabled { SW_SHOWNA } else { SW_HIDE });
             }
             if before != after || was_visible != request.enabled {
-                // Invalidate the exposed old footprint without erasing the
-                // whole CPUI window or recursively clearing candidate HWNDs.
+                // The old footprint can now belong to enlarged form/sidebar
+                // GroupBoxes. Invalidate those children too; repainting only the
+                // WS_CLIPCHILDREN owner leaves the exposed gutters untouched.
                 let mut old_origin = POINT {
                     x: before.left,
                     y: before.top,
@@ -285,7 +301,7 @@ impl Pane {
                     Some(owner),
                     Some(&exposed),
                     None,
-                    RDW_INVALIDATE | RDW_NOERASE | RDW_NOCHILDREN,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN,
                 );
             }
         }
