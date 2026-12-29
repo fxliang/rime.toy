@@ -30,7 +30,7 @@ pub fn build(workspace: &Workspace, options: BuildOptions) -> Result<()> {
     let mut ui = cargo(workspace, "build", &settings.target);
     ui.args([
         "--package",
-        "rime-toy",
+        "rime-toy-ui",
         "--no-default-features",
         "--features",
         &options.ui_features,
@@ -49,7 +49,7 @@ pub fn build(workspace: &Workspace, options: BuildOptions) -> Result<()> {
     };
     settings_ui.args([
         "--package",
-        "rime-toy",
+        "rime-toy-settings",
         "--no-default-features",
         "--features",
         &features,
@@ -98,6 +98,25 @@ pub fn test(workspace: &Workspace, target: Option<String>, args: Vec<OsString>) 
     workspace.prepare(&settings)?;
     let mut command = cargo(workspace, "test", &settings.target);
     settings.configure(&mut command)?;
+    let selected = args.iter().take_while(|arg| *arg != "--").any(|arg| {
+        matches!(arg.to_str(), Some("-p" | "--package" | "--workspace"))
+            || arg.to_string_lossy().starts_with("--package=")
+    });
+    if !selected {
+        for package in [
+            "rime-toy",
+            "rime-toy-ui",
+            "rime-toy-settings",
+            "rime-toy-ui-core",
+            "rime-toy-protocol",
+            "rime-toy-transport",
+            "rime-toy-platform",
+            "rime-toy-ui-graphics",
+            "rime-toy-ui-sdk",
+        ] {
+            command.args(["-p", package]);
+        }
+    }
     command.args(args);
     run(&mut command)
 }
@@ -267,8 +286,8 @@ pub fn test_wasm(workspace: &Workspace, target: Option<String>, reuse: bool) -> 
     build_wasm(workspace, true, reuse, Some(&output))?;
     let mut command = cargo(workspace, "test", &settings.target);
     command.env("RIME_TEST_WASM_DIR", output.join("backend"))
-        .args(["--no-default-features", "--features", "lua-ui", "--lib", "--",
-            "--exact", "candidate::backend::tests::wasm_plugins_switch_render_click_reload_and_reject_faulty_modules",
+        .args(["-p", "rime-toy-ui-core", "--no-default-features", "--features", "lua-ui", "--lib", "--",
+            "--exact", "shell::backend_host::tests::wasm_plugins_switch_render_click_reload_and_reject_faulty_modules",
             "--ignored", "--nocapture"]);
     run(&mut command)
 }
@@ -276,7 +295,7 @@ pub fn test_wasm(workspace: &Workspace, target: Option<String>, reuse: bool) -> 
 pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
     run(workspace.cargo().args(["fmt", "--all", "--", "--check"]))?;
     let settings = workspace.settings(target)?;
-    let graph = |ui: bool| -> Result<String> {
+    let graph = |package: &str, ui: bool| -> Result<String> {
         let mut command = workspace.cargo();
         command.args([
             "tree",
@@ -284,7 +303,7 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
             "--color",
             "never",
             "-p",
-            "rime-toy",
+            package,
             "--target",
             &settings.target,
             "--edges",
@@ -299,14 +318,16 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
         }
         capture(&mut command)
     };
-    let host = graph(false)?;
+    let host = graph("rime-toy", false)?;
     for line in host.lines() {
         let name = line.split_whitespace().next().unwrap_or("");
         ensure!(
             !name.starts_with("wasmi")
                 && !matches!(
                     name,
-                    "rime-toy-ui-sdk"
+                    "rime-toy-ui-core"
+                        | "cpui"
+                        | "rime-toy-ui-sdk"
                         | "windows-bindgen"
                         | "windows-rdl"
                         | "mlua"
@@ -317,7 +338,7 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
             "Host includes UI runtime dependency: {name}"
         );
     }
-    let ui = graph(true)?;
+    let ui = graph("rime-toy-ui", true)?;
     let packages: std::collections::BTreeSet<_> = ui
         .lines()
         .filter_map(|line| line.split_whitespace().next())
@@ -326,9 +347,28 @@ pub fn check(workspace: &Workspace, target: Option<String>) -> Result<()> {
         !packages.contains("librime-sys"),
         "UI includes the Rime engine"
     );
+    ensure!(
+        !packages.contains("cpui"),
+        "Candidate UI includes the settings toolkit"
+    );
     for required in ["wasmi", "rime-toy-ui-sdk", "mlua"] {
         ensure!(packages.contains(required), "UI is missing {required}");
     }
+    let settings_graph = graph("rime-toy-settings", true)?;
+    let settings_packages: std::collections::BTreeSet<_> = settings_graph
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    for forbidden in ["librime-sys", "rime-toy", "rime-toy-ui"] {
+        ensure!(
+            !settings_packages.contains(forbidden),
+            "Settings depends on {forbidden}"
+        );
+    }
+    ensure!(
+        settings_packages.contains("cpui"),
+        "Settings toolkit is missing"
+    );
     crate::licenses::check(&workspace.root)?;
     run(workspace.cargo().args([
         "test",

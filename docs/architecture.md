@@ -14,7 +14,7 @@ UI 接口保持后端独立。WASM 插件通过统一适配器生成布局和交
 默认 host 构建不包含 Wasmi、UI SDK 或 XAML 绑定生成依赖。
 最低系统版本由 renderer 声明并在创建前检查，Lua/WASM 按所选 renderer 检查门槛。
 
-通用设置窗口是可选 `settings-ui` feature 下的独立 CPUI 程序，
+通用设置窗口是 `apps/settings` 中的独立 CPUI 程序，其 UI 库依赖启用 `settings-ui` 预览支持，
 读取 UI registry/schema，在内存中编辑 TOML 草稿，校验修改页和选中后端后原子保存。
 预览在设置窗口同一 UI STA 使用同一 `BackendConfig` 和原生 renderer，只消费本地样例 model，
 不连接 host、不产生引擎动作；保存后的运行时更新沿用文件监视通道。
@@ -25,6 +25,21 @@ TSF、多客户端输入、服务化和未来双向异步扩展统一见
 编码与分用途文本规则见 [编码决策](ipc-encoding-decision.md)；当前 UI 传 UTF-8，尚未启用可选 UTF-16 表示。
 
 ## 模块关系图
+
+代码按 `apps/`（三个应用）和 `crates/`（复用库）组织，完整目录与包名见
+[仓库说明](repository.md#workspace-结构)。普通依赖方向为：
+
+```text
+apps/host      → protocol + transport + platform
+apps/candidate → ui + protocol + transport + platform
+apps/settings  → ui + protocol + platform + CPUI
+ui             → protocol + ui-graphics + ui-wasm-sdk + platform
+transport      → protocol + platform
+protocol       → ui-graphics（基础几何）
+```
+
+测试可通过 dev-dependency 组合 host 和 UI；transport 的独立单元测试不反向依赖应用。
+完整 UI 进程 smoke test 归 host 的 `ui_process` 测试，跨位数 pipe fixture 归 transport。
 
 ```mermaid
 flowchart TD
@@ -119,45 +134,45 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 
 | 模块 / 文件 | 负责内容 | 不依赖 / 不负责 |
 | --- | --- | --- |
-| `src/host/main.rs`、`src/candidate/main.rs` | 主程序与候选 UI 的薄入口 | 引擎和绘制细节 |
-| `src/protocol/key.rs` | 按键和修饰键数据 | Windows API、librime |
-| `src/protocol/model.rs` | 上下文、状态、位置与 `UiModel` | 具体样式、窗口和绘制 |
-| `src/protocol/rime.rs` | 引擎请求/响应、端口、输入结果 | UI、librime |
-| `src/rime/mod.rs`、`src/rime/engine.rs`、`src/rime/notifications.rs` | 本地引擎 adapter、librime 调用、通知回调与资源生命周期 | UI 基座、布局和绘制 |
-| `src/host/controller.rs`、`src/host/notifications.rs` | `AppHost`：按键/操作调度、权威 model、输入结果、限时 AUX 提示 | `UiBackend`、具体 view、HWND |
-| `src/protocol/view.rs` | 宿主与 view 两端端口、意图和通道错误 | 引擎调用、具体 view |
-| `src/transport/local.rs` | 进程内 UI transport，供嵌入和测试 | Rime、布局和绘制 |
-| `src/transport/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
-| `src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
-| `src/candidate/mod.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
-| `src/candidate/backend.rs` | 原生、Lua/WASM backend 装配、切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
-| `src/ui/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
-| `src/ui/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
-| `src/ui/mod.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
-| `src/ui/render.rs` | 公共图形契约的重新导出入口 | HWND、D2D、DirectWrite、窗口消息 |
+| `apps/host/src/main.rs`、`apps/candidate/src/main.rs` | 主程序与候选 UI 的薄入口 | 引擎和绘制细节 |
+| `crates/protocol/src/key.rs` | 按键和修饰键数据 | Windows API、librime |
+| `crates/protocol/src/model.rs` | 上下文、状态、位置与 `UiModel` | 具体样式、窗口和绘制 |
+| `crates/protocol/src/rime.rs` | 引擎请求/响应、端口、输入结果 | UI、librime |
+| `apps/host/src/rime/mod.rs`、`apps/host/src/rime/engine.rs`、`apps/host/src/rime/notifications.rs` | 本地引擎 adapter、librime 调用、通知回调与资源生命周期 | UI 基座、布局和绘制 |
+| `apps/host/src/host/controller.rs`、`apps/host/src/host/notifications.rs` | `AppHost`：按键/操作调度、权威 model、输入结果、限时 AUX 提示 | `UiBackend`、具体 view、HWND |
+| `crates/protocol/src/view.rs` | 宿主与 view 两端端口、意图和通道错误 | 引擎调用、具体 view |
+| `crates/transport/src/local.rs` | 进程内 UI transport，供嵌入和测试 | Rime、布局和绘制 |
+| `crates/transport/src/named_pipe.rs`、`overlapped.rs`、`ui_protocol.rs` | Protobuf framing/适配、握手、epoch、并行挂起读写、消息唤醒和有界邮箱 | 引擎、布局和绘制 |
+| `apps/host/src/host/ui_process.rs` | 暂停创建 UI、Job Object、有限等待及清理 | 引擎、候选交互 |
+| `apps/candidate/src/lib.rs` | UI 子进程消息循环、指针事件分派、连接宿主 | 引擎、commit 注入 |
+| `crates/ui/src/shell/backend_host.rs` | 原生、Lua/WASM backend 装配、切换与重载、shell renderer 所有权、多 surface scene 校验与呈现 | 引擎、IPC 样式、backend 内部 renderer 所有权 |
+| `crates/ui/src/session.rs` | `UiSession`：收 model、刷新、发意图 | `RimePort`、`RimeEngine`、commit 注入 |
+| `crates/ui/src/controller.rs` | view 侧 model 镜像、待刷新状态、view 转发 | 引擎调用、具体布局、样式和 renderer 所有权 |
+| `crates/ui/src/lib.rs` | `UiBackend` 和可选指针输入接口 | 强制的共享布局或显示列表 |
+| `crates/ui/src/render.rs` | 公共图形契约的重新导出入口 | HWND、D2D、DirectWrite、窗口消息 |
 | `crates/ui-graphics/` | 原生/Lua/WASM 共用 scene、文字布局、surface、能力、图形/平台服务契约和校验；`render.rs` 重新导出 | 输入法 model/action、Windows、Lua/Wasmi |
-| `src/ui/lua.rs`、`src/ui/wasm.rs` | 有界脚本执行、通用消息传输、文字测量等图形服务；调用数据对 runtime 不透明 | UiModel、候选/预编辑定义、动作语义及显示策略 |
-| `src/ui/backends/lua/`、`src/ui/backends/wasm.rs` | 输入法 model/action 与脚本 backend 协议适配、业务校验；脚本拥有具体布局 | renderer 所有权、引擎调用 |
-| `src/ui/environment.rs`、`src/candidate/environment.rs` | UI shell 平台窗口环境、工作区与 DPI 查询，独立于 renderer services | Rime context、候选数据、样式 |
-| `src/ui/backends/legacy/` | WeaselUI 兼容布局直接产出 RenderScene；`services.rs` 提供精确测量、锚点和平台查询 | Rime API、文本注入、renderer 呈现与显隐 |
-| `src/ui/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
-| `src/ui/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
-| `src/ui/backends/eleven/` | Windows 11 风格横向换行、强调色短条、翻页及中英文模式提示；生成单 Main scene，只持有测量/环境服务代理 | renderer/HWND 所有权、Rime API |
-| `src/ui/requirements.rs` | 各 backend 的最低 Windows 版本声明、真实系统版本查询、切换前校验与控制面 requirements | backend 样式、引擎 |
-| `src/ui/registry.rs` | 插件清单发现、设置 schema 与值校验 | 引擎、执行插件 |
+| `crates/ui/src/runtime/lua.rs`、`crates/ui/src/runtime/wasm.rs` | 有界脚本执行、通用消息传输、文字测量等图形服务；调用数据对 runtime 不透明 | UiModel、候选/预编辑定义、动作语义及显示策略 |
+| `crates/ui/src/backends/lua/`、`crates/ui/src/backends/wasm.rs` | 输入法 model/action 与脚本 backend 协议适配、业务校验；脚本拥有具体布局 | renderer 所有权、引擎调用 |
+| `crates/ui/src/environment.rs`、`crates/ui/src/shell/environment.rs` | UI shell 平台窗口环境、工作区与 DPI 查询，独立于 renderer services | Rime context、候选数据、样式 |
+| `crates/ui/src/backends/legacy/` | WeaselUI 兼容布局直接产出 RenderScene；`services.rs` 提供精确测量、锚点和平台查询 | Rime API、文本注入、renderer 呈现与显隐 |
+| `crates/ui/src/backends/win10/` | 独立 Windows 10 风格横向候选栏、配置、交互和 `RenderScene`；只持有平台服务代理 | renderer 呈现、legacy 样式/布局、Rime API |
+| `crates/ui/src/backends/abc/` | 仿智能 ABC 风格：独立预编辑框、按候选及 comment 测量的候选窗和模式提示窗；保留底部控件最小宽度；多 surface `RenderScene`、配置与交互，只持有平台服务代理 | renderer/HWND 所有权、legacy 样式/布局、Rime API |
+| `crates/ui/src/backends/eleven/` | Windows 11 风格横向换行、强调色短条、翻页及中英文模式提示；生成单 Main scene，只持有测量/环境服务代理 | renderer/HWND 所有权、Rime API |
+| `crates/ui/src/requirements.rs` | 各 backend 的最低 Windows 版本声明、真实系统版本查询、切换前校验与控制面 requirements | backend 样式、引擎 |
+| `crates/ui/src/config/registry.rs` | 插件清单发现、设置 schema 与值校验 | 引擎、执行插件 |
 | `crates/ui-wasm-sdk/` | 通用图形类型和消息导出宏；`input_method` 模块单独定义输入法 backend 协议 | Windows、WASI、主程序 crate |
-| `src/ui/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
-| `src/ui/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
-| `src/ui/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
-| `src/ui/config.rs`、`src/ui/backends/legacy/settings.rs` | 独立 UI TOML、后端选择、legacy 配置解析与范围校验 | host 配置、Rime API、IPC 样式传输 |
-| `src/ui/renderers/direct_composition/fonts.rs` | 进程私有 DirectWrite font collection、资源替换和格式缓存失效 | 字体安装、系统注册、引擎或 IPC 样式字段 |
-| `src/host/event_loop.rs` | 主程序装配、消息循环、键盘 hook、位置获取 |
-| `src/host/keyboard.rs` | 按键状态和 keysym 转换 | view 样式 |
-| `src/host/focus.rs` | WinEvent 焦点/前景变化唤醒、当前前景/焦点 HWND 与线程/进程身份 | 引擎、候选样式、accessibility 文本查询 |
-| `src/host/tray.rs` | 托盘图标、退出及重启 UI 入口、Explorer 恢复请求与 Shell 注册重试 | Rime、候选命中 |
-| `src/host/injection.rs` | Unicode commit 注入 | model 和渲染 |
-| `src/host/runtime.rs` | 线程本地组件所有权、刷新消息调度 | 候选布局 |
-| `src/host/config.rs`、`src/host/file_watch.rs` | 宿主配置与文件监视 | UI 基座和绘制 |
+| `crates/ui/src/renderers/` | 共享 Windows renderer 层：`DirectCompositionRenderer`、按 `SurfaceId` 管理多个 HWND/target 的 `HwndDirect2DRenderer`，以及 text/placement/capture 支持 | backend 样式与布局、Rime API |
+| `crates/ui/src/theme.rs` | 共享系统明暗检测、设置变化唤醒 | 后端配色和布局 |
+| `crates/ui/src/backends/legacy/mod.rs` | 样式、布局调度、候选命中和动作解释 | 引擎调用 |
+| `crates/ui/src/config/mod.rs`、`crates/ui/src/backends/legacy/settings.rs` | 独立 UI TOML、后端选择、legacy 配置解析与范围校验 | host 配置、Rime API、IPC 样式传输 |
+| `crates/ui/src/renderers/direct_composition/fonts.rs` | 进程私有 DirectWrite font collection、资源替换和格式缓存失效 | 字体安装、系统注册、引擎或 IPC 样式字段 |
+| `apps/host/src/host/event_loop.rs` | 主程序装配、消息循环、键盘 hook、位置获取 |
+| `apps/host/src/host/keyboard.rs` | 按键状态和 keysym 转换 | view 样式 |
+| `apps/host/src/host/focus.rs` | WinEvent 焦点/前景变化唤醒、当前前景/焦点 HWND 与线程/进程身份 | 引擎、候选样式、accessibility 文本查询 |
+| `apps/host/src/host/tray.rs` | 托盘图标、退出及重启 UI 入口、Explorer 恢复请求与 Shell 注册重试 | Rime、候选命中 |
+| `apps/host/src/host/injection.rs` | Unicode commit 注入 | model 和渲染 |
+| `apps/host/src/host/runtime.rs` | 线程本地组件所有权、刷新消息调度 | 候选布局 |
+| `apps/host/src/host/config.rs`、`apps/host/src/host/file_watch.rs` | 宿主配置与文件监视 | UI 基座和绘制 |
 
 ## 3. 所有权与 model 更新
 
@@ -166,7 +181,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
 - `UiSession` 拥有 UI 通道的 view 端和 `UiController`。
 - `UiController` 拥有接收到的 model 镜像和具体 view。
 - backend 拥有样式、布局、场景、呈现意图和命中区域；UI shell
-  (`src/candidate/backend.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
+  (`crates/ui/src/shell/backend_host.rs`) 拥有当前 renderer，并在 backend 更新成功后统一执行
   `RenderScene::validate` 与逐 `SurfaceId` 的 `UiRenderer::present` / `hide`。
    legacy / win10 使用 `Main` 单 surface，abc 为预编辑/候选/模式提示分配 backend-local
    数字 surface ID；这些角色只定义在 abc backend 中，不进入 renderer 契约。
@@ -188,7 +203,7 @@ UI action 和 model 可序列化。协议本身不包含 DirectComposition 样�
    legacy layout 直接产出 `RenderScene` 与命中信息，不保留旧绘制缓存；scene capability
   由 shell renderer 声明并用于边界校验。legacy 的精确 DirectWrite 测量作为布局 service
    扩展保留以提供 ink/caret 等精确布局数据；通用测量统一为 `TextLayoutRequest`。
-  具体 renderer 位于共享 `src/ui/renderers/`：`DirectCompositionRenderer`
+  具体 renderer 位于共享 `crates/ui/src/renderers/`：`DirectCompositionRenderer`
   (DirectComposition + Direct2D) 与 `HwndDirect2DRenderer` (D2D HWND target)，命名按
    渲染技术而非后端风格。
    自定义后端通过通用 `RendererServices` 查询能力和测量文字；其 weak adapter
@@ -384,12 +399,13 @@ sequenceDiagram
 - worker 已使用 overlapped I/O 和有界握手/半帧/写超时；不在超时内强制重启仍活跃但不绘制的 UI，可从托盘手动重启。
 - IPC 已有版本/能力协商和连接 epoch，仍没有动作确认或自动重发；断线时未执行的意图可能丢失。过期操作直接丢弃，UI 暂时卡住时点击可能无效果。
 - 请求执行后响应丢失的结果不确定性，仍需请求编号与去重协议处理。
-- 同 crate 内已有接口隔离，但还没有分拆为独立发布的协议/基座/后端 crates。
+- 协议、transport、UI 基座已拆成 workspace crates；具体后端仍是 UI 库内部模块，尚未独立发布。
 - 已有 model revision 防过期 action；目标窗口/输入会话 token 尚未实现，无法证明窗口切换后延迟 commit 一定投向原窗口。不能把 revision 测试当作焦点隔离验收。
-- 禁用默认 feature 可不链接 librime，仍只面向 Windows；三个 UI 后端均随 UI 编译，
+- UI 与设置应用均不依赖 librime；host 禁用默认 feature 可测试无引擎接口，但不生成 host EXE。
+  四个原生 UI 后端均随 UI runtime 编译，
   DirectComposition 尚未成为独立可选编译依赖。win10 只支持精简字体/宽度/明暗配置，
   不继承 legacy 样式，编码无选区/光标，超长单项和超高面板裁切；abc 字体族/字号与
   抗锯齿可配，窗口按测量文字自动宽高并保留最小尺寸，中英文模式提示复用 AsciiMode
   AUX 超时，其他 AUX 不绘制窗口；两者桌面视觉均待验收。
 
-测试覆盖宿主/view 双向交互、最新快照合并、绘制失败后重试、UI 断开仍返回输入结果、引擎断开不改 model、旧版本意图丢弃、真实 pipe 大帧分块与跨进程往返；单实例跨进程竞争/释放、owner 进程被杀后的 mutex 释放、重启冷却/上限/手动重启/稳定恢复策略、UI 启动与替换、Shutdown 超时强杀及 Job Object 清理。`tests/notifications.rs` 在独立进程和临时目录中用真实 librime 验证选项切换、部署及 AUX 快照。另有宿主配置拒绝/规则恢复、监听替换、焦点代数提交拒绝、caret 缓存失效和气泡数据测试。测试不安装桌面 hooks；真实 WinEvent 交付、托盘/候选交互及跨窗口输入仍需按 `desktop-acceptance.md` 验收，不能将策略测试当作完整 target/session 隔离通过。
+测试覆盖宿主/view 双向交互、最新快照合并、绘制失败后重试、UI 断开仍返回输入结果、引擎断开不改 model、旧版本意图丢弃、真实 pipe 大帧分块与跨进程往返；单实例跨进程竞争/释放、owner 进程被杀后的 mutex 释放、重启冷却/上限/手动重启/稳定恢复策略、UI 启动与替换、Shutdown 超时强杀及 Job Object 清理。`apps/host/tests/notifications.rs` 在独立进程和临时目录中用真实 librime 验证选项切换、部署及 AUX 快照。另有宿主配置拒绝/规则恢复、监听替换、焦点代数提交拒绝、caret 缓存失效和气泡数据测试。测试不安装桌面 hooks；真实 WinEvent 交付、托盘/候选交互及跨窗口输入仍需按 `desktop-acceptance.md` 验收，不能将策略测试当作完整 target/session 隔离通过。

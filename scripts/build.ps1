@@ -24,12 +24,12 @@ try {
     $TargetArgs = @("--target", $Settings.Target)
 
     $Cargo = Get-Command cargo.exe -ErrorAction Stop
-    $Arguments = @("build", "--locked", "--bin", "rime-toy") + $TargetArgs
+    $Arguments = @("build", "--locked", "-p", "rime-toy", "--bin", "rime-toy") + $TargetArgs
     $Profile = "debug"
     if ($Release) { $Arguments += "--release"; $Profile = "release" }
     & $Cargo.Source @Arguments
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
-    $UiArguments = @("build", "--locked", "--no-default-features", "--features", $UiFeatures, "--bin", "rime-toy-ui") + $TargetArgs
+    $UiArguments = @("build", "--locked", "-p", "rime-toy-ui", "--no-default-features", "--features", $UiFeatures, "--bin", "rime-toy-ui") + $TargetArgs
     if ($Release) { $UiArguments += "--release" }
     & $Cargo.Source @UiArguments
     if ($LASTEXITCODE -ne 0) { throw "UI build failed" }

@@ -465,7 +465,7 @@ GitHub Actions 始终从官方 Release 下载。需要 URL 前缀代理时，可
 
 xtask 为子进程设置对应 target 的 `LIBRIME_INCLUDE_DIR` / `LIBRIME_LIB_DIR`，不修改当前进程环境，避免机器已有环境变量串用其他架构。`.cargo/config.toml` 不固定 librime 路径；直接调用 Cargo 构建 host 时，需自行把这两个变量指向目标架构的 `dist/include` 和 `dist/lib`，优先使用上述任务。原 PS1 入口保留作兼容兜底，完整命令与验证边界见[构建验证](build-validation.md)。
 
-构建任务同时生成 `rime.toy.exe` 和不启用 librime feature 的 `rime.toy.ui.exe`，两者必须放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。Cargo 包名和 host binary target 为 `rime-toy`，crate 为 `rime_toy`，UI binary target 为 `rime-toy-ui`；任务复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。默认 UI 启用 Lua，发布包包含内嵌 runtime 及 Lua/WASM 示例，可在后端菜单选择，无需安装 Lua。默认 host 构建不引入具体 UI 后端及 Wasmi；完整回归使用 `cargo xtask test --features lua-ui --all-targets`。
+构建任务生成 `rime.toy.exe`、`rime.toy.ui.exe` 和 `rime.toy.settings.exe`，放在同一目录。例如 x64 运行 `target\x86_64-pc-windows-msvc\release\rime.toy.exe`；UI 无需手动启动。三个应用是独立 Cargo 包，分别为 `rime-toy`、`rime-toy-ui`、`rime-toy-settings`，binary target 与包同名；host crate 仍为 `rime_toy`。任务复制为上述发布文件名。单独构建 UI 可用 `cargo.exe build -p rime-toy-ui --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui --bin rime-toy-ui`，随后将产物复制为 `rime.toy.ui.exe`。默认 UI 启用 Lua，发布包包含内嵌 runtime 及 Lua/WASM 示例，可在后端菜单选择，无需安装 Lua。普通 host 构建不依赖具体 UI 库或 Wasmi；完整回归使用 `cargo xtask test --features lua-ui,settings-ui --all-targets`，默认覆盖全部原生应用和业务库。
 
 x86/x64 host 构建需要 MSVC x64/x86 工具中的 `ml.exe`、`ml64.exe` 和 `link.exe`。探针由汇编源码生成并嵌入 host，生成文件只留在 `target`；ARM64 与 UI-only 跳过汇编。详见[探针说明](../resource/caret-hook-origin.md)。
 
@@ -530,7 +530,7 @@ Explorer 重启后 host 会重新注册托盘，失败时每秒重试。UI 崩�
 
 托盘“重新部署”会请求开始、成功或失败的无声系统气泡，文本随宿主 `language`；失败不再弹出阻塞式对话框。气泡独立于 `show_notifications_time` 控制的 AUX，Windows 勿扰/通知设置可能抑制显示。Explorer 暂不可用时记录日志，恢复后不补播旧气泡；部署错误细节见日志。
 
-生命周期自动验收现已覆盖：第二个独立宿主拿不到单实例 mutex、正常释放和进程被杀后释放；崩溃重启间隔/三次上限/稳定 30 秒恢复预算/手动绕过；UI 子进程启动、替换和拥有者析构后实际退出；Shutdown 超时后的强制终止；Job Object 在 owner 异常结束时清理 UI。另有 `tests/notifications.rs` 使用独立临时方案和真实 `rime.dll` 验证 Shift 切换、全半角、重新部署与标点提示；`tests/candidate_navigation.rs` 验证目标切换清理入口取消真实组字、拒绝旧点击并允许重新输入。测试不安装全局 input hook。真实窗口、托盘呈现和 DPI 行为仍需桌面验证。
+生命周期自动验收现已覆盖：第二个独立宿主拿不到单实例 mutex、正常释放和进程被杀后释放；崩溃重启间隔/三次上限/稳定 30 秒恢复预算/手动绕过；UI 子进程启动、替换和拥有者析构后实际退出；Shutdown 超时后的强制终止；Job Object 在 owner 异常结束时清理 UI。另有 `apps/host/tests/notifications.rs` 使用独立临时方案和真实 `rime.dll` 验证 Shift 切换、全半角、重新部署与标点提示；`apps/host/tests/candidate_navigation.rs` 验证目标切换清理入口取消真实组字、拒绝旧点击并允许重新输入。测试不安装全局 input hook。真实窗口、托盘呈现和 DPI 行为仍需桌面验证。
 
 完整架构见[架构与数据流](architecture.md)，兼容进度及已知问题见[迁移进度](ui-migration.md)和[兼容性复核](legacy-review.md)。
 

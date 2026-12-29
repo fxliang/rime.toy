@@ -15,7 +15,7 @@
   runtime 负责有界执行及不透明载荷传输；shell 持有 renderer，统一管理窗口、
   DPI、资源和故障恢复。renderer 不解释预编辑、候选或模式。
 - 公共契约位于 `crates/ui-graphics`，包含 scene、文字布局、surface、
-  图形能力及平台服务；`src/ui/render.rs` 重新导出这些类型。
+  图形能力及平台服务；`crates/ui/src/render.rs` 重新导出这些类型。
   `RendererServices` 只提供能力和测量，工作区与 DPI 来自独立平台服务。
 - Lua/WASM 统一使用插件 ABI 2、`SceneOutput` 和显式 `measure_layout`。
   backend 适配层提供完整逻辑 model、独立 settings/environment，并校验业务动作。
@@ -120,6 +120,34 @@ Windows 11 可使用 DWM 原生圆角，其他环境使用直角外框，内部�
 
 ## 验证状态
 
+### Workspace 目录调整（2026-12-29）
+
+- 根目录改为虚拟 workspace，三个应用分别位于 `apps/host`、`apps/candidate`、
+  `apps/settings`；共享协议、transport、UI、平台能力和测试夹具迁入 `crates/`。
+- backend 装配与 renderer 所有权移到 `crates/ui/src/shell/`；设置预览归设置应用，
+  候选应用和设置应用共同复用 shell。Lua/WASM runtime 与业务 backend 分目录，
+  插件 registry、设置 schema 和配置解析统一在 `crates/ui/src/config/`。
+- 三个应用各自嵌入资源；host 构建探针，UI 库生成 XAML 绑定。
+  XAML 构建输入集中到 `resource/xaml/`；CPUI 原型和历史复现源码归 `tools/`。
+- 构建、打包、协议代码生成、跨进程测试和 CI 的 package/path 已随拆分更新；
+  完整测试入口默认选择全部原生应用和业务库，显式 `-p` 保留单包测试。
+- Windows x64 完整原生测试 241 passed / 7 ignored，三个应用 Release 构建通过。
+  三应用 normal/build 依赖边界、格式、许可证、测试脚本参数转发和协议生成一致性检查通过。
+  独立 UI 快照/重载/切换/退出及真实 WASM 模块回归通过；本批复用既有 WASM 产物。
+- host 集成测试发现原用例仍把 `font_point=0` 当非法值，与当前 legacy 容错规则不符；
+  已改用非法类型验证配置重载回滚，三个真实 librime 集成测试复测通过。
+  逐项结果和命令见[构建验证记录](build-validation.md#workspace-拆分验证2026-12-29windows-x64)。
+- 限制与下一步：目录迁移及自动化测试不代表新增桌面验收；真实输入、焦点、多屏 DPI、
+  锁屏恢复、旧版 Windows 和 ARM64 仍按原验收清单推进。
+- CI 入口复核：x86/ARM64 依赖边界及 x64 打包检查通过；release 已增加对 ui-protocol 的依赖。
+  x86 完整原生测试复核通过：241 passed、7 ignored。
+  x86/x64 Release 候选 UI、独立 UI smoke 及双向跨位数协议往返均通过。
+  本机 ARM64 C 编译器与 WASM target 下载阻塞、托管 CI 待验证范围见构建验证记录。
+- 现有设置窗口桌面 smoke 全套 15/15 场景通过（含 Native、Scroll/Overlap、预览样式与生命周期）；
+  测试脚本的 UIA 坐标、前台激活和 Unicode 输入注入已修正。完整桌面验收仍按原清单执行。
+- 脚本和文档收尾：补齐 shell/config 目录索引、独立设置包及 feature 语义、xtask 帮助与
+  PowerShell 入口对应表；全部 scripts/tests PS1 语法解析、README/文档本地链接和格式检查通过。
+
 ### Legacy 参数读取对标（2026-12-29）
 
 - 对照 `../weasel/RimeWithWeasel/RimeWithWeasel.cpp::LoadWeaselUIStyle`，补齐
@@ -162,7 +190,8 @@ ARM64 当前变更仍需远端 CI 确认，严格 Clippy 检查尚未通过。
   动作执行确认/去重以及完整桌面验收仍为后续工作。
 - 补充 Lua/WASM 复杂脚本、资源热更新、极端字体和长期运行验收。
 - CPUI [通用设置窗口](ui-settings.md)提供侧栏、原生/插件动态表单、内存草稿、
-  保留注释的校验保存、外部编辑冲突检测及独立原生预览；`settings-ui` 为可选 feature，
+  保留注释的校验保存、外部编辑冲突检测及独立原生预览；设置应用为独立 package，
+  其 UI 库依赖启用 `settings-ui` 预览支持，
   独立程序按需启动，xtask 默认构建并纳入三架构 CI 发布包。预览不连接 host 或输入引擎。
   保存后沿用文件监视重载，未提供运行中重载确认。多屏 DPI、旧版 Windows、
   中文输入、键盘导航、屏幕阅读器及锁屏恢复仍需桌面验收。
@@ -204,11 +233,13 @@ ARM64 当前变更仍需远端 CI 确认，严格 Clippy 检查尚未通过。
 
 | 职责 | 入口 |
 | --- | --- |
-| UI shell 与后端装配 | `src/candidate/` |
-| 后端发现、配置及设置 | `src/ui/{registry,config,settings}.rs` |
-| 公共图形与服务契约 | `crates/ui-graphics/`、`src/ui/render.rs` |
-| legacy 布局、字段解析和序号 | `src/ui/backends/legacy/{layout,settings,label}.rs` |
-| 原生渲染、文字、定位与捕获 | `src/ui/renderers/` |
-| WASM runtime / 业务适配 / SDK / 示例 | `src/ui/wasm.rs`、`src/ui/backends/wasm.rs`、`crates/ui-wasm-sdk/`、`examples/wasm-backends/` |
-| Lua runtime / 业务适配 / 示例 | `src/ui/lua.rs`、`src/ui/backends/lua/`、`examples/lua-backends/` |
-| UI 协议与传输 | `proto/ui.proto`、`src/protocol/`、`src/transport/` |
+| 候选进程入口与消息循环 | `apps/candidate/src/` |
+| UI shell 与后端装配 | `crates/ui/src/shell/` |
+| 后端发现、配置及设置 | `crates/ui/src/config/{registry,mod,schema}.rs` |
+| 设置应用与本地预览 | `apps/settings/src/settings/` |
+| 公共图形与服务契约 | `crates/ui-graphics/`、`crates/ui/src/render.rs` |
+| legacy 布局、字段解析和序号 | `crates/ui/src/backends/legacy/{layout,settings,label}.rs` |
+| 原生渲染、文字、定位与捕获 | `crates/ui/src/renderers/` |
+| WASM runtime / 业务适配 / SDK / 示例 | `crates/ui/src/runtime/wasm.rs`、`crates/ui/src/backends/wasm.rs`、`crates/ui-wasm-sdk/`、`examples/wasm-backends/` |
+| Lua runtime / 业务适配 / 示例 | `crates/ui/src/runtime/lua.rs`、`crates/ui/src/backends/lua/`、`examples/lua-backends/` |
+| UI 协议与传输 | `proto/ui.proto`、`crates/protocol/src/`、`crates/transport/src/` |

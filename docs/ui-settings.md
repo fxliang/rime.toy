@@ -1,7 +1,8 @@
 # 通用 UI 设置窗口
 
 设置窗口为按需运行的 `rime.toy.settings.exe`，使用 CPUI 0.4.3。
-host 和候选 UI 的常规构建不启用 `settings-ui`，不引入 CPUI。
+它是独立 Cargo 包 `rime-toy-settings`，依赖共享 UI 库并启用其 `settings-ui` 预览支持。
+host 和候选 UI 不依赖设置应用，常规构建不引入 CPUI。
 
 ## 构建与启动
 
@@ -102,3 +103,5 @@ Legacy 的 `layout.align_type` 独立控制 label、text、comment 绘制矩形�
 `-Legacy` 检查继承字号、布局下拉联动和真实预览尺寸变化；
 `-Scroll` 检查五轮切页、编辑器/开关/下拉点击及窗口激活后的滚轮，
 可加 `-Overlap` 使用大字号横排预览。滚轮检查会移动鼠标，请在执行期间暂停操作。
+`scripts/test-settings-all.ps1 -Executable <设置EXE>` 串行执行上述全部场景，使用隔离配置；
+日志和逐项结果保存在 `target/settings-suite-*`。该套件会点击、拖动和输入设置窗，测试期间不要操作桌面。

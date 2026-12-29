@@ -12,7 +12,7 @@
 | 中 | 注入式 caret hook | `../rime.toy/src/caret.cpp:353` | use_caret_hook=true 时在 MTA worker 的 Win32/MSAA/UIA 回退后执行汇编源码生成的内嵌 x86/x64 原版探针，默认关闭；等待远端线程 150ms，消息失败/未知状态的单个页面保留至目标退出，避免 UI callback 尚运行时释放；具体应用、跨位数、provider 卡住和跨 DPI 待验收，ARM64 普通回退 |
 | 中 | 鼠标按下→高亮，释放→提交，按压反馈 | `../rime.toy/WeaselUI/WeaselPanel.cpp:1004`、`:1036`、`:1117` | 通用 LeftPress/LeftRelease/Cancel 已接通；按压标记缩放 0.8，一秒后恢复；释放移出取消，换页/样式/目标取消旧按压；真实 DLL 验证高亮到提交，脚本 LeftClick 保留 |
 | 低 | 旧字段别名 `style/text_orientation` | `../rime.toy/src/RimeWithToy.cpp:1347` | 接受 horizontal/vertical；vertical 等同启用 vertical_text，显式 layout.type 优先；非法值报错 |
-| 低 | 特殊键映射完整性 | `../rime.toy/src/keymodule.cpp:9` 对照 `src/host/keyboard.rs:105` | 已补 Clear/Select/Print/Execute/Help、KP_Separator、日文转换/假名、OEM_AUTO/OEM_ENLW，并验证 keysym；实体键盘布局待验收 |
+| 低 | 特殊键映射完整性 | `../rime.toy/src/keymodule.cpp:9` 对照 `apps/host/src/host/keyboard.rs:105` | 已补 Clear/Select/Print/Execute/Help、KP_Separator、日文转换/假名、OEM_AUTO/OEM_ENLW，并验证 keysym；实体键盘布局待验收 |
 | 待评估 | 与系统输入法同时工作的处理策略 | `../rime.toy/src/main.cpp:75` | 已加入延后刷新时的 IMM 协作，单次消息上限 10ms；只保存自己关闭的窗口状态，切换/停用/维护/正常退出恢复并核对 HWND/线程/PID。消息窗口测试通过；TSF-only IME、首键竞争和权限边界仍需现场验证 |
 
 ## 不应继续标成缺失的项目

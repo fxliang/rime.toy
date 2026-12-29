@@ -10,8 +10,8 @@ Push-Location $Root
 try {
     & (Join-Path $PSScriptRoot "build-wasm.ps1") -Release -UseExisting:$UseExistingWasm -Output $Output
     $env:RIME_TEST_WASM_DIR = Join-Path $Output "backend"
-    & cargo.exe test --locked --no-default-features --features lua-ui --lib --target $Target -- `
-        --exact candidate::backend::tests::wasm_plugins_switch_render_click_reload_and_reject_faulty_modules `
+    & cargo.exe test --locked -p rime-toy-ui-core --no-default-features --features lua-ui --lib --target $Target -- `
+        --exact shell::backend_host::tests::wasm_plugins_switch_render_click_reload_and_reject_faulty_modules `
         --ignored --nocapture
     if ($LASTEXITCODE -ne 0) { throw "WASM backend integration failed: $Target" }
 } finally {

@@ -97,7 +97,7 @@ jobs:
         run: |
           cargo.exe xtask generate-ui-protocol
           if ($LASTEXITCODE -ne 0) { throw "UI protocol generation failed." }
-          git diff --exit-code -- src/transport/generated/rime.toy.ui.v1.rs
+          git diff --exit-code -- crates/transport/src/generated/rime.toy.ui.v1.rs
 
       - name: Check tooling and fallback scripts
         run: |
@@ -164,7 +164,7 @@ jobs:
   release:
     name: Publish release
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [build, ui-protocol]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -40,7 +40,7 @@ target/<target>/release/
 
 ```powershell
 cargo xtask build --release --target i686-pc-windows-msvc
-cargo xtask test
+cargo xtask test --features lua-ui,settings-ui --all-targets '--' --test-threads=1
 ```
 
 `--target` 支持 `i686-pc-windows-msvc`、`x86_64-pc-windows-msvc`、`aarch64-pc-windows-msvc`，需安装对应 Rust target 和 MSVC 工具。x86/x64 已完成构建测试，ARM64 尚未完成项目验证。依赖准备、交叉编译及 UI 单独构建见[构建指南](docs/guide.md#构建验证)。
@@ -67,14 +67,26 @@ watch_files = ["rime.toy.toml", "rime.toy.ui.toml"]
 ## 源码与文档
 
 ```text
-src/
-├── host/        # 输入处理、托盘、配置和 UI 生命周期
-├── candidate/   # UI 进程入口
-├── protocol/    # model 和通信契约
-├── transport/   # 进程内通道与 named pipe
-├── rime/        # librime adapter
-└── ui/          # UI 基座和后端
+apps/
+├── host/        # 输入处理、librime、托盘和 UI 生命周期
+├── candidate/   # 候选 UI 进程入口与消息循环
+└── settings/    # 设置应用和本地预览
+crates/
+├── protocol/    # model、action 和 port 契约
+├── transport/   # 进程内通道、named pipe 和 Protobuf
+├── ui/          # shell、配置、插件 runtime、backend 和 renderer
+├── ui-graphics/ # 公共图形契约
+├── ui-wasm-sdk/ # 插件 SDK
+├── platform/    # 共享 Windows 能力与启动诊断
+├── build-support/
+└── test-support/
+xtask/          # 构建、测试和打包任务
+tools/          # 独立代码生成与技术验证工程
+examples/       # Lua / WASM 插件示例
 ```
+
+根目录是虚拟 Cargo workspace，默认成员为 host；完整构建和测试使用 xtask。
+三个应用包名分别为 `rime-toy`、`rime-toy-ui`、`rime-toy-settings`。
 
 - [配置与使用指南](docs/guide.md)：详细示例、构建选项、热重载与诊断
 - [架构与数据流](docs/architecture.md)：模块职责、所有权和进程通信

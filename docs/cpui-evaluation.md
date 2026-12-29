@@ -1,12 +1,13 @@
 # CPUI 依赖评估
 
 评估对象为 CPUI 0.4.3，源码来自用户提供的同版本压缩包。
-原型位于 [examples/cpui-settings](../examples/cpui-settings/README.md)，
+原型位于 [tools/cpui-settings](../tools/cpui-settings/README.md)，
 使用 crates.io 固定版本，独立于主 workspace 和发布任务。
 
 ## 采用情况
 
-CPUI 已用于独立的[通用设置窗口](ui-settings.md)，通过可选 `settings-ui` feature 启用。
+CPUI 已用于独立的[通用设置窗口](ui-settings.md)，对应 `apps/settings` 的 `rime-toy-settings` 包。
+`settings-ui` feature 位于共享 UI 库，用于设置预览支持。
 本文保留依赖实现和旧系统兼容性的评估依据；实际应用的功能与验证结果见
 [迁移状态](ui-migration.md#通用设置窗口)。原型仅用于早期评估。
 

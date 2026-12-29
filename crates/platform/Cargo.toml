@@ -1,0 +1,8 @@
+[package]
+name = "rime-toy-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+windows.workspace = true

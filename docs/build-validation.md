@@ -29,15 +29,68 @@ UI 功能与桌面验收边界见[迁移状态](ui-migration.md)。
 
 ## 验证命令
 
+### Workspace 拆分验证（2026-12-29，Windows x64）
+
+```powershell
+cargo.exe xtask build --release --target x86_64-pc-windows-msvc --use-existing-wasm
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -Target x86_64-pc-windows-msvc --features lua-ui,settings-ui --all-targets --quiet '--' --test-threads=1
+cargo.exe xtask check --target x86_64-pc-windows-msvc
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_script_args.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/build_boundaries.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/generate-ui-protocol.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-ui-protocol.ps1 -Targets x86_64-pc-windows-msvc -UseExistingWasm
+cargo.exe xtask test-wasm --target x86_64-pc-windows-msvc --use-existing-wasm
+```
+
+- 三个应用 Release 构建和发布名复制通过，产物位于 `target/x86_64-pc-windows-msvc/release/`。
+- 完整原生测试：241 passed、7 ignored，包含三个真实 librime 集成测试。
+  分包结果：host 75 + 集成 3，platform 1，protocol 2，settings 5，transport 19，UI 130，graphics 6。
+- `xtask check` 的格式、依赖边界、许可证清单、工具测试通过；工具测试另计 12 passed、1 ignored。
+  host 不包含 UI 实现/Wasmi/CPUI，候选应用不包含 librime/CPUI，设置应用不依赖 host/候选应用。
+- PowerShell 选包与参数转发检查通过。协议生成结果与迁移前文件按换行归一化后逐字节一致。
+- 独立 Release UI 的 legacy/win10/abc/eleven/WASM 横排及竖排快照、重载、退出检查通过；
+  eleven/WASM 带候选切换检查通过。真实 WASM 模块切换/点选/重载/非法模块回归另计 1 passed。
+- 本批复用既有 ABI 2 WASM 构建产物，未重新编译 guest 模块；未执行 x86/ARM64、跨位数或真实桌面验收。
+  一次并发启动 xtask 测试因正在运行的 `xtask.exe` 被 Windows 锁定而无法重编译；
+  完整测试改用同等选包的 PowerShell 入口通过，随后 xtask 检查和 WASM 任务通过。
+
+### CI 入口核对（2026-12-29）
+
+- 对照 `.github/workflows/ci.yml` 核对 xtask 的 package、feature、生成代码路径、
+  测试 fixture 名称、产物名称和打包目录；未发现 workspace 迁移残留的旧路径。
+- x86/ARM64 三应用依赖边界检查通过；两个 WASM guest 的依赖图只包含 SDK、图形契约及
+  序列化依赖，没有引入 Windows 应用库。Cargo.lock 外部包版本、来源和 checksum 与迁移前一致。
+- `tests/build_scripts.ps1`、`tests/license_inventory.ps1` 通过。
+  x86 使用 CI 同等 xtask 参数执行完整原生测试：241 passed、7 ignored，包含三个真实 librime 集成测试。
+  x64 `xtask package --version ci-layout-check` 通过，检查了三个 EXE、DLL、示例配置、
+  Lua/WASM 插件及 ZIP SHA256；打包不包含本地 `usr/` / `log/`。
+- 修复原有发布依赖缺口：release 同时等待 build 与 ui-protocol，协议任务失败时阻止发布。
+- `xtask test-ui-protocol --use-existing-wasm` 完整通过：x86/x64 Release 候选 UI 构建、
+  两架构各 19 项 transport 测试、独立 UI 六种后端快照/重载/退出，以及
+  x64→x86、x86→x64 双向跨进程协议往返；WASM 模块复用既有 ABI 2 产物。
+- 设置窗口桌面 smoke 使用 `scripts/test-settings-all.ps1 -Executable target/x86_64-pc-windows-msvc/release/rime.toy.settings.exe`
+  串行运行 15 个隔离场景全部通过，覆盖原生控件输入、滚轮及 `-Overlap`、原生/Lua/WASM 预览、
+  页面切换、固定窗口、生命周期/主题切换、插件重绘、透明预览、示例配置模板等；
+  日志和结果保存在 `target/settings-suite-*`。
+  测试脚本改用 UIA 控件位置映射原生消息、Unicode 输入注入及逐次前台激活，
+  修复了旧硬编码坐标和标题栏/前台被其他窗口干扰导致的假失败，未改设置应用代码。
+  这批是现有桌面 smoke，不等同于完整键盘输入、屏幕阅读器或真实多屏验收。
+- 本机 ARM64 完整测试编译在 mlua-sys 的 C 编译阶段因缺少 `cl.exe` 阻塞；
+  Windows WASM target 安装因工具链镜像下载连接失败阻塞。CI 分别安装 ARM64 C++ tools、
+  初始化 `amd64_arm64` 环境及安装 `wasm32-unknown-unknown`，这些本机失败不等于 CI 代码失败。
+  GitHub 托管环境的完整矩阵结果仍需推送后确认。
+
+### Legacy 对标验证
+
 2026-12-29 legacy 对标修复的本地 Windows x64 验证：
 
 ```powershell
-cargo.exe test --locked --no-default-features --features lua-ui,settings-ui --lib -- --test-threads=1
+cargo.exe test --locked -p rime-toy -p rime-toy-ui-core -p rime-toy-settings -p rime-toy-protocol -p rime-toy-transport --no-default-features --features lua-ui,settings-ui --lib -- --test-threads=1
 cargo.exe test --locked -p rime-toy-ui-graphics
-cargo.exe build --locked --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui,settings-ui --bin rime-toy-ui --bin rime-toy-settings
+cargo.exe build --locked -p rime-toy-ui -p rime-toy-settings --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui,settings-ui --bin rime-toy-ui --bin rime-toy-settings
 ```
 
-参数读取对标补齐后的最新结果分别为 202 passed / 6 ignored 与 6 passed。包含负值
+以上命令已按 workspace 拆分更新选包参数；拆分前参数读取对标的结果分别为 202 passed / 6 ignored 与 6 passed。包含负值
 容错、字号回退、六布局及设置模型回归；另有 16 种逐角组合、三种曲线、
 100%/125%/150% DPI 的原生路径及隐藏窗口呈现；未执行新旧桌面截图像素对比。
 UI 和设置程序 x64 Release 构建通过，产物在 `target/x86_64-pc-windows-msvc/release/`；
@@ -117,7 +170,7 @@ host/UI/settings/WASM 构建、示例与配置复制、许可检查、ZIP/SHA256
 用户配置仅在缺失时创建，
 DLL 来自对应架构的依赖目录，发布包只收录已知示例，不读取本地运行插件。
 下载调用 Windows `curl.exe`，解压调用 7-Zip 24+；编译仍使用 Cargo/MSVC，
-这些外部工具不随发布包分发。`build.rs` 直接使用 `crates/build-support`
+这些外部工具不随发布包分发。`apps/host/build.rs` 直接使用 `crates/build-support`
 发现 MASM、构建并校验探针，xtask 不再调用 PS1。
 
 `check` 包含格式、依赖边界、许可清单和构建工具单元测试；
@@ -129,13 +182,35 @@ CI 使用 xtask，PowerShell 入口提供相应的 build/test/package、WASM 和
 两者默认 UI feature 均为 `lua-ui`。WASM 复制前检查两个模块均存在，
 避免缺少文件时只更新一半。许可材料刷新使用 `scripts/update-third-party.py`。
 
+### 脚本入口与 workspace 对应
+
+| PowerShell 入口 | xtask / 作用 |
+| --- | --- |
+| `scripts/build.ps1` | `build`：分别选中 host、candidate、settings 包，复制发布名称与配套数据 |
+| `scripts/build-settings.ps1` | 单独构建 `-p rime-toy-settings`；xtask 完整 build 已包含它 |
+| `scripts/test.ps1` | `test`：默认选择全部原生应用和业务库；显式 `-p` 指定包 |
+| `scripts/build-wasm.ps1` | `build-wasm`：只选择两个 WASM guest 包 |
+| `scripts/test-wasm.ps1` | `test-wasm`：执行 UI 库 `shell::backend_host` 中的真实模块回归 |
+| `scripts/generate-ui-protocol.ps1` | `generate-ui-protocol`：生成至 `crates/transport/src/generated/` |
+| `scripts/test-ui-protocol.ps1` | `test-ui-protocol`：transport 夹具负责跨位数通信，host 夹具负责独立 UI 生命周期 |
+| `scripts/package.ps1` | `package`：使用既有发布产物、源码示例及许可证，文件布局不受源码目录变化影响 |
+| `scripts/prepare-librime.ps1`、`scripts/librime.ps1` | `prepare-librime`：依赖准备与架构选择，路径仍为 `third_party/librime/` |
+| `scripts/check-licenses.ps1` | `check-licenses`：校验许可证快照与输入清单 |
+| `scripts/build-caret-probes.ps1` | `build-caret-probes`：独立探针校验；host build.rs 直接调用共享 Rust 构建库 |
+| `scripts/test-settings.ps1` | 设置窗口桌面 smoke 工具，接受显式 EXE；不属于 xtask 单元测试 |
+| `scripts/test-settings-all.ps1` | 串行运行全部设置窗口 smoke 场景，隔离配置并保存逐项日志与结果 |
+
+目录整理后已检查全部 `scripts/`、`tests/` PowerShell 文件的语法，README 与当前文档的
+本地链接目标均存在；这些静态检查不等于所有桌面 smoke 选项均已执行。
+
 构建只更新 `target/<target>/`。手工更新运行目录前应备份现有文件，
 同步主程序、UI、DLL 和整套 backend，并按新示例迁移用户配置；
 本地 `backend/`、运行配置、词库和日志不进入源码提交。
 
 ## 已验证范围
 
-截至 2026-12-28，当前源码的本地验证结果如下；不以历史批次结果代替当前验证。
+以下保留 2026-12-28 批次结果；workspace 拆分后的最新验证见本文前面的
+“Workspace 拆分验证”和“CI 入口核对”，不以历史结果代替当前验证。
 
 | 范围 | 实际结果 |
 | --- | --- |

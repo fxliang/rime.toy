@@ -25,6 +25,15 @@ function Initialize-Librime { param($Settings) }
     }
     function Assert-CargoArgs {
         param([string[]]$Expected)
+        $Packages = @()
+        foreach ($Package in @("rime-toy", "rime-toy-ui", "rime-toy-settings",
+            "rime-toy-ui-core", "rime-toy-protocol", "rime-toy-transport",
+            "rime-toy-platform", "rime-toy-ui-graphics", "rime-toy-ui-sdk")) {
+            $Packages += @("-p", $Package)
+        }
+        if ($Expected -notcontains "-p") {
+            $Expected = $Expected[0..3] + $Packages + $Expected[4..($Expected.Count - 1)]
+        }
         if (($Capture.Arguments | ConvertTo-Json -Compress) -ne
             ($Expected | ConvertTo-Json -Compress)) {
             throw "Incorrect Cargo arguments: $($Capture.Arguments | ConvertTo-Json -Compress)"
@@ -47,6 +56,9 @@ function Initialize-Librime { param($Settings) }
     & $Runner -Target aarch64-pc-windows-msvc -NoRun --all-targets --quiet
     Assert-CargoArgs @("test", "--locked", "--target", "aarch64-pc-windows-msvc",
         "--no-run", "--all-targets", "--quiet")
+    & $Runner -Target x86_64-pc-windows-msvc -p rime-toy-transport --lib
+    Assert-CargoArgs @("test", "--locked", "--target", "x86_64-pc-windows-msvc",
+        "-p", "rime-toy-transport", "--lib")
     Write-Host "Test-script argument forwarding checks passed."
 } finally {
     $env:LIBRIME_INCLUDE_DIR = $SavedInclude

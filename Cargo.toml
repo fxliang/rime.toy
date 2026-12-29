@@ -1,68 +1,41 @@
-[package]
-name = "rime-toy"
-version = "0.1.0"
-edition = "2024"
-default-run = "rime-toy"
-description = "Experimental Rust Rime input method with a pluggable UI renderer"
-license = "GPL-3.0-only"
-
 [workspace]
-members = ["crates/build-support", "crates/ui-graphics", "crates/ui-wasm-sdk", "examples/wasm-backends/horizontal", "examples/wasm-backends/vertical", "xtask"]
-default-members = ["."]
+members = ["apps/*", "crates/*", "examples/wasm-backends/horizontal", "examples/wasm-backends/vertical", "xtask"]
+default-members = ["apps/host"]
 resolver = "3"
 
-[lib]
-name = "rime_toy"
-path = "src/lib.rs"
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
 
-[[bin]]
-name = "rime-toy"
-path = "src/host/main.rs"
-required-features = ["librime"]
-
-[[bin]]
-name = "rime-toy-ui"
-path = "src/candidate/main.rs"
-required-features = ["ui-runtime"]
-
-[[bin]]
-name = "rime-toy-settings"
-path = "src/settings/main.rs"
-required-features = ["settings-ui"]
-
-[features]
-default = ["librime"]
-librime = ["dep:librime-sys"]
-ui-runtime = ["dep:wasmi", "dep:rime-toy-ui-sdk", "dep:windows-bindgen", "dep:windows-rdl"]
-lua-ui = ["ui-runtime", "dep:mlua"]
-settings-ui = ["ui-runtime", "dep:cpui", "dep:toml_edit"]
-
-[dependencies]
+[workspace.dependencies]
 bytes = "1"
 prost = "0.14"
 prost-types = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
-toml_edit = { version = "0.22", optional = true }
+toml_edit = "0.22"
+rime-toy-protocol = { path = "crates/protocol" }
+rime-toy-transport = { path = "crates/transport" }
+rime-toy-platform = { path = "crates/platform" }
+rime-toy-ui-core = { path = "crates/ui", default-features = false }
+rime-toy-test-support = { path = "crates/test-support" }
 rime-toy-ui-graphics = { path = "crates/ui-graphics" }
-rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk", optional = true }
-
-[build-dependencies]
+rime-toy-ui-sdk = { path = "crates/ui-wasm-sdk" }
 rime-toy-build-support = { path = "crates/build-support" }
-windows-bindgen = { version = "0.101", optional = true }
-windows-rdl = { version = "0.101", optional = true }
-
-[target.'cfg(windows)'.dependencies]
-cpui = { version = "=0.4.3", optional = true }
+windows-bindgen = "0.101"
+windows-rdl = "0.101"
+cpui = "=0.4.3"
 windows-numerics = "0.101"
 windows-core = "0.101"
 windows-collections = "0.101"
 windows-reference = "0.101"
 windows-time = "0.101"
-librime-sys = { version = "0.5", optional = true }
-wasmi = { version = "2.0.6", optional = true, default-features = false, features = ["std", "validate", "portable-dispatch"] }
-mlua = { version = "0.11.6", optional = true, default-features = false, features = ["lua54", "vendored", "serialize"] }
+librime-sys = "0.5"
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+mlua = { version = "0.11.6", default-features = false, features = ["lua54", "vendored", "serialize"] }
+wat = "1"
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
@@ -108,9 +81,3 @@ strip = "symbols"
 
 [profile.release.package."*"]
 opt-level = "z"
-
-[target.'cfg(windows)'.dev-dependencies]
-# Required by the DirectWrite glyph-source test renderer's implement macro.
-windows-core = "0.101"
-wat = "1"
-

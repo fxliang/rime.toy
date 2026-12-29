@@ -38,6 +38,22 @@ try {
     $env:PATH = (Join-Path $Settings.Dist "lib") + ";" +
         (Join-Path $Settings.Dist "bin") + ";" + $SavedPath
     $Arguments = @("test", "--locked", "--target", $Settings.Target)
+    # The root default member is the host. Test all native application/library
+    # packages unless the caller explicitly chooses a Cargo package/workspace.
+    $HasSelection = $false
+    foreach ($Argument in $CargoArgs) {
+        if ($Argument -eq "--") { break }
+        if ($Argument -in @("-p", "--package", "--workspace") -or $Argument -like "--package=*") {
+            $HasSelection = $true
+        }
+    }
+    if (-not $HasSelection) {
+        foreach ($Package in @("rime-toy", "rime-toy-ui", "rime-toy-settings",
+            "rime-toy-ui-core", "rime-toy-protocol", "rime-toy-transport",
+            "rime-toy-platform", "rime-toy-ui-graphics", "rime-toy-ui-sdk")) {
+            $Arguments += @("-p", $Package)
+        }
+    }
     if ($NoRun) { $Arguments += "--no-run" }
     & cargo.exe @Arguments @CargoArgs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

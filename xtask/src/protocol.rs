@@ -16,6 +16,7 @@ pub fn generate(workspace: &Workspace) -> Result<()> {
 
 pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<()> {
     let mut fixtures = BTreeMap::new();
+    let mut host_fixtures = BTreeMap::new();
     // Build the guest modules once, then copy them alongside each native UI.
     build_wasm(workspace, true, reuse, None)?;
     for target in &targets {
@@ -31,7 +32,7 @@ pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<
             "--bin",
             "rime-toy-ui",
             "--package",
-            "rime-toy",
+            "rime-toy-ui",
         ]);
         run(&mut ui)?;
         let mut fixture = cargo(workspace, "test", target);
@@ -42,25 +43,37 @@ pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<
             "--lib",
             "--package",
             "rime-toy",
+            "--package",
+            "rime-toy-transport",
             "--no-run",
             "--message-format=json",
         ]);
         let messages = capture(&mut fixture)?;
-        let mut executables = Vec::new();
+        let mut executables = BTreeMap::new();
         for line in messages.lines() {
             let message: serde_json::Value = serde_json::from_str(line)?;
             if message["reason"] == "compiler-artifact"
-                && message["target"]["name"] == "rime_toy"
+                && matches!(
+                    message["target"]["name"].as_str(),
+                    Some("rime_toy" | "rime_toy_transport")
+                )
                 && let Some(executable) = message["executable"].as_str()
             {
-                executables.push(PathBuf::from(executable));
+                executables.insert(
+                    message["target"]["name"].as_str().unwrap().to_owned(),
+                    PathBuf::from(executable),
+                );
             }
         }
         ensure!(
-            executables.len() == 1,
-            "Expected one library test executable: {target}"
+            executables.len() == 2,
+            "Expected host and transport library test executables: {target}"
         );
-        fixtures.insert(target.clone(), executables.pop().unwrap());
+        fixtures.insert(
+            target.clone(),
+            executables.remove("rime_toy_transport").unwrap(),
+        );
+        host_fixtures.insert(target.clone(), executables.remove("rime_toy").unwrap());
     }
     for target in &targets {
         let fixture = fixtures.get(target).context("Missing protocol fixture")?;
@@ -68,8 +81,8 @@ pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<
             .current_dir(&workspace.root)
             .env_remove("RIME_TEST_PEER_EXE")
             .env_remove("RIME_TEST_UI_EXE")
-            .args(["transport::", "--nocapture", "--test-threads=1"]))?;
-        run(Command::new(fixture)
+            .args(["--nocapture", "--test-threads=1"]))?;
+        run(Command::new(&host_fixtures[target])
             .current_dir(&workspace.root)
             .env_remove("RIME_TEST_PEER_EXE")
             .env(
@@ -78,7 +91,7 @@ pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<
             )
             .args([
                 "--exact",
-                "transport::named_pipe::tests::standalone_ui_snapshot_reload_switch_and_shutdown",
+                "host::ui_process::tests::standalone_ui_snapshot_reload_switch_and_shutdown",
                 "--ignored",
                 "--nocapture",
             ]))?;
@@ -92,7 +105,7 @@ pub fn test(workspace: &Workspace, targets: Vec<String>, reuse: bool) -> Result<
                 .env_remove("RIME_TEST_UI_EXE")
                 .args([
                     "--exact",
-                    "transport::named_pipe::tests::named_pipe_roundtrip_across_processes",
+                    "named_pipe::tests::named_pipe_roundtrip_across_processes",
                     "--nocapture",
                 ]))?;
         }

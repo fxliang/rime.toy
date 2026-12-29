@@ -2845,7 +2845,7 @@
     }
   ],
   "inputs": {
-    "Cargo.lock": "36164ea0df64a9443e85f2bf37b9076af5014b3f7796891f63e7c6cf6cda8685",
+    "Cargo.lock": "2931223fb783da0f228b409234cb3fc7b0a948343814f660d60ae90ca0ac8461",
     "scripts/librime-assets.json": "004fe696edfd98e96b491f564b6445fe9083f10d87d6f12daf11fdade6cd9570",
     "licenses/sources.json": "4cbcfa080badf7df1213cfce05cb01e465b2afbb70fa251f9d74d526e9b2e72a",
     "shared/bopomofo.schema.yaml": "b98e3fbd6f63a3c8a2aeb5a81727a22f7b25c869c0e8b328af2565a8cae7c4f7",

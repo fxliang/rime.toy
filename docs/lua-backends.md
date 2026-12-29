@@ -45,7 +45,7 @@ Measurement uses the common TextLayoutRequest, FontSpec and TextMetrics.
 The weak service adapter does not transfer renderer ownership to the backend.
 Scripts cannot access HWND, native graphics objects, the engine, IPC, files or
 the network. The runtime only executes opaque tables; model/action adaptation
-belongs to `src/ui/backends/lua/`.
+belongs to `crates/ui/src/backends/lua/`.
 
 `render` directly returns SceneOutput. Each surface contains id, scene and
 presentation. Use `"main"` or `{custom = n}` for an ID. Empty surfaces hides all

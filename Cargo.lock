@@ -2276,19 +2276,106 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "rime-toy"
 version = "0.1.0"
 dependencies = [
- "bytes",
- "cpui",
  "librime-sys",
- "mlua",
+ "rime-toy-build-support",
+ "rime-toy-platform",
+ "rime-toy-protocol",
+ "rime-toy-test-support",
+ "rime-toy-transport",
+ "rime-toy-ui-core",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-build-support"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "sha2",
+]
+
+[[package]]
+name = "rime-toy-platform"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-protocol"
+version = "0.1.0"
+dependencies = [
+ "rime-toy-ui-graphics",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rime-toy-settings"
+version = "0.1.0"
+dependencies = [
+ "cpui",
+ "rime-toy-build-support",
+ "rime-toy-platform",
+ "rime-toy-protocol",
+ "rime-toy-test-support",
+ "rime-toy-ui-core",
+ "serde_json",
+ "toml",
+ "toml_edit 0.22.27",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-test-support"
+version = "0.1.0"
+dependencies = [
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-transport"
+version = "0.1.0"
+dependencies = [
+ "bytes",
  "prost",
  "prost-types",
+ "rime-toy-platform",
+ "rime-toy-protocol",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-ui"
+version = "0.1.0"
+dependencies = [
  "rime-toy-build-support",
+ "rime-toy-platform",
+ "rime-toy-protocol",
+ "rime-toy-transport",
+ "rime-toy-ui-core",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "rime-toy-ui-core"
+version = "0.1.0"
+dependencies = [
+ "mlua",
+ "rime-toy-build-support",
+ "rime-toy-platform",
+ "rime-toy-protocol",
+ "rime-toy-test-support",
+ "rime-toy-transport",
  "rime-toy-ui-graphics",
  "rime-toy-ui-sdk",
  "serde",
  "serde_json",
  "toml",
- "toml_edit 0.22.27",
  "wasmi",
  "wat",
  "windows 0.101.0",
@@ -2299,14 +2386,6 @@ dependencies = [
  "windows-rdl",
  "windows-reference",
  "windows-time",
-]
-
-[[package]]
-name = "rime-toy-build-support"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "sha2",
 ]
 
 [[package]]

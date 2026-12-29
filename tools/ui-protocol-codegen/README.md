@@ -2,7 +2,7 @@
 
 使用独立锁文件和固定的 prost-build / vendored protoc，从生产
 [`proto/ui.proto`](../../proto/ui.proto) 生成
-[`src/transport/generated/rime.toy.ui.v1.rs`](../../src/transport/generated/rime.toy.ui.v1.rs)。
+[`crates/transport/src/generated/rime.toy.ui.v1.rs`](../../crates/transport/src/generated/rime.toy.ui.v1.rs)。
 产品构建直接编译保存的 Rust 文件，不运行生成器，也不依赖系统 protoc。
 
 在仓库根目录运行：

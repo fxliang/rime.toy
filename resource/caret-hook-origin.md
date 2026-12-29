@@ -13,7 +13,7 @@ probes exactly, including entry points, callback offsets, data layout and the
 x86 base-address patch. Assembly offset assertions and a full-image hash check
 guard this ABI. There is no reconstructed C/Rust implementation in the build.
 
-With the `librime` feature on x86/x64, `build.rs` calls the Rust
+With the `librime` feature on x86/x64, `apps/host/build.rs` calls the Rust
 `rime-toy-build-support` crate. It finds the installed MSVC x64/x86
 toolset using `vswhere -all` (or `VCToolsInstallDir`), assembles with `ml.exe` /
 `ml64.exe`, links internal relative references, and extracts `.text`. It rejects

@@ -1,0 +1,20 @@
+[package]
+name = "rime-toy-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["lua-ui"]
+ui-runtime = ["rime-toy-ui-core/ui-runtime"]
+lua-ui = ["rime-toy-ui-core/lua-ui"]
+
+[dependencies]
+rime-toy-protocol.workspace = true
+rime-toy-transport.workspace = true
+rime-toy-platform.workspace = true
+rime-toy-ui-core = { workspace = true, features = ["ui-runtime"] }
+windows.workspace = true
+
+[build-dependencies]
+rime-toy-build-support.workspace = true

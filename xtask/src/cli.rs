@@ -18,6 +18,7 @@ Usage:
 
 Build includes host, UI and settings; enables lua-ui by default.
 Outputs: target/<target>/{debug,release}/.
+Test selects all native application/library packages by default; use -p to select one.
 Test passes Cargo options through, including --no-run and --features.
 WASM reuse requires artifacts for the selected profile; skip preserves plugins.
 PowerShell scripts remain available during migration.";

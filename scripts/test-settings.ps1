@@ -32,7 +32,15 @@ if ($Overlap) {
 }
 if ($ConfigTemplate) { $Original = [IO.File]::ReadAllText((Resolve-Path $ConfigTemplate).Path) }
 if ($Lifecycle -or $PluginPaint -or $PreviewBackground) {
-    Copy-Item (Join-Path $Root "backend\*") (Join-Path $Stage "backend") -Recurse -Force
+    # Use the matching build's known plugins, not the user's live root backend directory.
+    $BuiltBackends = Join-Path (Split-Path -Parent $Executable) "backend"
+    foreach ($Package in @("example.lua", "abc.lua", "example.horizontal", "example.vertical")) {
+        $Source = Join-Path $BuiltBackends $Package
+        if (-not (Test-Path (Join-Path $Source "backend.toml"))) {
+            throw "Missing built plugin $Package; run the full build before desktop smoke tests."
+        }
+        Copy-Item $Source (Join-Path $Stage "backend") -Recurse -Force
+    }
 }
 if ($TransparentPreview) {
     $Plugin = Join-Path $Stage "backend\transparent.smoke"
@@ -136,6 +144,83 @@ public static class SettingsSmokeNative {
     private static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr data);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")]
+    private static extern bool ScreenToClient(IntPtr window, ref Point point);
+    public static long[] ClientPoint(IntPtr window, int x, int y) {
+        var point = new Point { X=x, Y=y };
+        ScreenToClient(window, ref point);
+        return new long[] { point.X, point.Y };
+    }
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint attach, uint attachTo, bool enabled);
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetFocus(IntPtr window);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion {
+        [FieldOffset(0)] public MouseInput mouse;
+        [FieldOffset(0)] public KeyboardInput keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardEvent {
+        public uint type;
+        public InputUnion data;
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, KeyboardEvent[] events, int size);
+    public static bool SendUnicode(string text) {
+        var events = new System.Collections.Generic.List<KeyboardEvent>();
+        foreach (char character in text) {
+            var down = new KeyboardEvent { type = 1 };
+            down.data.keyboard.wScan = (ushort)character;
+            down.data.keyboard.dwFlags = 0x0004;
+            events.Add(down);
+            var up = new KeyboardEvent { type = 1 };
+            up.data.keyboard.wScan = (ushort)character;
+            up.data.keyboard.dwFlags = 0x0004 | 0x0002;
+            events.Add(up);
+        }
+        var array = events.ToArray();
+        return SendInput((uint)array.Length, array, Marshal.SizeOf(typeof(KeyboardEvent))) == array.Length;
+    }
+    public static bool ActivateWindow(IntPtr window) {
+        var foreground = GetForegroundWindow();
+        uint pid;
+        uint foregroundThread = GetWindowThreadProcessId(foreground, out pid);
+        uint currentThread = GetCurrentThreadId();
+        bool attached = foregroundThread != 0 && foregroundThread != currentThread &&
+            AttachThreadInput(currentThread, foregroundThread, true);
+        try {
+            ShowWindow(window, 5);
+            SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 3);
+            SetWindowPos(window, new IntPtr(-2), 0, 0, 0, 0, 3);
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+            SetFocus(window);
+            return GetForegroundWindow() == window;
+        } finally {
+            if (attached) AttachThreadInput(currentThread, foregroundThread, false);
+        }
+    }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     private static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder name, int count);
     [DllImport("user32.dll")]
@@ -145,7 +230,7 @@ public static class SettingsSmokeNative {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     public static extern IntPtr FindWindowW(string className, string title);
     [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")]
@@ -250,9 +335,16 @@ function Find-Element([string]$Name, [string]$Type) {
     }
     return $null
 }
+function Activate-Settings {
+    if (-not [SettingsSmokeNative]::ActivateWindow($Handle)) {
+        throw "Could not bring the settings window to the foreground."
+    }
+    Start-Sleep -Milliseconds 100
+}
 function Click([string]$Name) {
     $Element = Wait-For { Find-Element $Name "Button" } $Name
     if ($Scroll -or $PageWheel -or $WheelPosition -or $Lifecycle -or $PluginPaint) {
+        Activate-Settings
         $Bounds = $Element.Current.BoundingRectangle
         $null = [SettingsSmokeNative]::SetCursorPos([int]($Bounds.X + $Bounds.Width / 2), [int]($Bounds.Y + $Bounds.Height / 2))
         [SettingsSmokeNative]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
@@ -275,6 +367,14 @@ function Native-Click([int]$X, [int]$Y) {
     $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x202, [IntPtr]::Zero, $Point)
     Start-Sleep -Milliseconds 200
 }
+function Native-Click-Element([string]$Name, [string]$Type) {
+    $Element = Wait-For { Find-Element $Name $Type } $Name
+    $Bounds = $Element.Current.BoundingRectangle
+    $Point = [SettingsSmokeNative]::ClientPoint($Handle,
+        [int]($Bounds.X + $Bounds.Width / 2), [int]($Bounds.Y + $Bounds.Height / 2))
+    Write-Output "Native click ${Name}: bounds=$($Bounds.X),$($Bounds.Y),$($Bounds.Width),$($Bounds.Height) client=$($Point[0]),$($Point[1]) scale=$Scale"
+    Native-Click ([int]($Point[0] / $Scale)) ([int]($Point[1] / $Scale))
+}
 function Preview-Size {
     $Preview = [SettingsSmokeNative]::FindPreview($Process.Id)
     if ($Preview -eq [IntPtr]::Zero) { return $null }
@@ -289,7 +389,7 @@ try {
         $Candidate = [SettingsSmokeNative]::FindSettings($Process.Id)
         if ($Candidate -ne [IntPtr]::Zero) { $Candidate }
     } "main window"
-    $null = [SettingsSmokeNative]::SetForegroundWindow($Handle)
+    Activate-Settings
     # Let the initial work-area placement and CPUI accessibility bounds settle.
     Start-Sleep -Milliseconds 500
     $script:Window = [System.Windows.Automation.AutomationElement]::FromHandle($Handle)
@@ -818,23 +918,32 @@ try {
         $Rect = [SettingsSmokeNative+Rect]::new()
         $null = [SettingsSmokeNative]::GetClientRect($Handle, [ref]$Rect)
         $Scale = ($Rect.Right - $Rect.Left) / 1120.0
-        Start-Sleep -Milliseconds 300
-        Native-Click 100 187 # ABC sidebar.
-        Native-Click 360 166 # First form text field: Font family.
+        Activate-Settings
+        Native-Click-Element "ABC" "Button"
+        Native-Click-Element "Font family" "Edit"
         $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x100, [IntPtr]0x24, [IntPtr]::Zero) # Home.
         $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x101, [IntPtr]0x24, [IntPtr]::Zero)
         for ($Index = 0; $Index -lt 40; $Index++) {
             $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x100, [IntPtr]0x2e, [IntPtr]::Zero)
             $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x101, [IntPtr]0x2e, [IntPtr]::Zero)
         }
-        foreach ($Character in "Microsoft YaHei UI".ToCharArray()) {
-            $null = [SettingsSmokeNative]::SendMessageW($Handle, 0x102, [IntPtr][int]$Character, [IntPtr]::Zero)
+        if (-not [SettingsSmokeNative]::SendUnicode("Microsoft YaHei UI")) {
+            throw "Native form typing failed."
         }
         Start-Sleep -Milliseconds 300
+        foreach ($Field in @("Font family", "Font size")) {
+            $Pattern = $null
+            $Control = Find-Element $Field "Edit"
+            if (-not $Control) { $Control = Find-Element $Field "Spinner" }
+            if ($Control -and $Control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$Pattern)) {
+                Write-Output "Native $Field value: $($Pattern.Current.Value)"
+            }
+        }
+        Write-Output "Native status: $(@(Elements | Where-Object { $_.Current.Name -like '*失败*' -or $_.Current.Name -like '*更改*' } | ForEach-Object { $_.Current.Name }) -join '; ')"
         if ([IO.File]::ReadAllText($Config) -ne $Original) { throw "Draft editing wrote the file." }
-        Native-Click 100 75 # General.
-        Native-Click 100 187 # Return to ABC; keep draft.
-        Native-Click 50 728 # Save.
+        Native-Click-Element "通用" "Button"
+        Native-Click-Element "ABC" "Button"
+        Native-Click-Element "保存" "Button"
         $null = Wait-For { [IO.File]::ReadAllText($Config).Contains("Microsoft YaHei UI") } "native form save"
         if (-not [IO.File]::ReadAllText($Config).Contains("# smoke test: keep this comment")) { throw "Save lost comments." }
         Native-Click 100 267 # Lua manifest page; screenshot for manual review.

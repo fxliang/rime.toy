@@ -102,10 +102,10 @@ cargo.exe fmt --all
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-ui-protocol.ps1
 ```
 
-CI 会先运行生成器，再检查 `src/transport/generated/rime.toy.ui.v1.rs`
+CI 会先运行生成器，再检查 `crates/transport/src/generated/rime.toy.ui.v1.rs`
 没有未提交差异；因此修改 `.proto` 后必须同步提交生成的 Rust 文件。
 
-生成器输出为 [generated](../src/transport/generated/rime.toy.ui.v1.rs)，适配与校验为 [ui_protocol.rs](../src/transport/ui_protocol.rs)，连接实现为 [named_pipe.rs](../src/transport/named_pipe.rs)。
+生成器输出为 [generated](../crates/transport/src/generated/rime.toy.ui.v1.rs)，适配与校验为 [ui_protocol.rs](../crates/transport/src/ui_protocol.rs)，连接实现为 [named_pipe.rs](../crates/transport/src/named_pipe.rs)。
 
 协议测试脚本覆盖 x86/x64 传输、双向跨位数互通，以及 legacy/win10/abc/eleven
 和两个 WASM 示例的独立 UI 快照、重载和正常关闭，包含带候选切换。

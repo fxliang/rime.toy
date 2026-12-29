@@ -1,0 +1,34 @@
+[package]
+name = "rime-toy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "rime-toy"
+
+[[bin]]
+name = "rime-toy"
+required-features = ["librime"]
+
+[features]
+default = ["librime"]
+librime = ["dep:librime-sys"]
+# UI features apply only to the dev dependency used by integration tests.
+ui-runtime = ["rime-toy-ui-core/ui-runtime"]
+lua-ui = ["ui-runtime", "rime-toy-ui-core/lua-ui"]
+
+[dependencies]
+rime-toy-protocol.workspace = true
+rime-toy-transport.workspace = true
+rime-toy-platform.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+windows.workspace = true
+librime-sys = { workspace = true, optional = true }
+
+[build-dependencies]
+rime-toy-build-support.workspace = true
+
+[dev-dependencies]
+rime-toy-ui-core.workspace = true
+rime-toy-test-support.workspace = true

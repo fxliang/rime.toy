@@ -63,8 +63,8 @@ JSON 请求/响应类型以 [SDK](../crates/ui-wasm-sdk/src/lib.rs) 为准。
 SDK 的 `graphics` 暴露公共场景、字体与测量类型，`scene` 提供泛型指针请求/响应；
 `input_method` 只定义完整 model/settings 请求及业务 Action。
 
-原生 `src/ui/wasm.rs` 只负责有界执行、通用服务与不透明消息交换，不解释业务载荷。
-`src/ui/backends/wasm.rs` 负责 UiModel 适配、业务动作与候选范围校验。
+原生 `crates/ui/src/runtime/wasm.rs` 只负责有界执行、通用服务与不透明消息交换，不解释业务载荷。
+`crates/ui/src/backends/wasm.rs` 负责 UiModel 适配、业务动作与候选范围校验。
 renderer 只消费最终图形 scene，不依赖输入法请求或动作。
 
 | 符号 | 契约 |

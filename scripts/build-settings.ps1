@@ -14,7 +14,7 @@ try {
     }
     $Features = "settings-ui"
     if ($UiFeatures) { $Features += ",$UiFeatures" }
-    $Arguments = @("build", "--locked", "--no-default-features", "--features", $Features,
+    $Arguments = @("build", "--locked", "-p", "rime-toy-settings", "--no-default-features", "--features", $Features,
         "--bin", "rime-toy-settings", "--target", $Target)
     $Profile = "debug"
     if ($Release) { $Arguments += "--release"; $Profile = "release" }
