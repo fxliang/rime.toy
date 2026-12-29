@@ -232,8 +232,8 @@ pub fn schema(backend: &str) -> Option<SettingsSchema> {
                 enumeration(
                     "style.layout.corner_style",
                     "Corner style",
-                    "circular",
-                    &["circular", "continuous"],
+                    "legacy",
+                    &["legacy", "circular", "continuous"],
                 ),
                 number(
                     "style.layout.shadow_radius",

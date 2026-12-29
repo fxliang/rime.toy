@@ -167,7 +167,7 @@ max_height = 0
 border_width = 3
 corner_radius = 4
 hilited_corner_radius = 4
-# circular 保持旧版圆弧；continuous 使用连续曲率 Bézier 圆角，观感接近 macOS。
+# 默认 legacy 使用 WeaselUI 的 0.382 控制点 Bézier；circular 为圆弧；continuous 为连续曲率近似。
 # corner_style = "continuous"
 # 阴影标准差（DIP）；0 关闭。偏移保留正负，负数向左/上。
 # shadow_radius = 6

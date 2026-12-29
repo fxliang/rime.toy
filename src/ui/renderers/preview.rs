@@ -172,6 +172,7 @@ fn scale_rect(rect: &mut Rect, s: f32) {
 
 fn scale_node(node: &mut SceneNode, s: f32) {
     match node {
+        SceneNode::RoundedCorners { child, .. } => scale_node(child, s),
         SceneNode::FillRect {
             rect,
             corner_radius,

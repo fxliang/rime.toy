@@ -13,6 +13,7 @@ mod label;
 mod layout;
 mod preedit;
 mod primitives;
+mod rounding;
 pub mod settings;
 use crate::ui::theme;
 pub(crate) mod services;
@@ -93,7 +94,7 @@ impl Default for CompositionStyle {
             ascii_tip_mode: AsciiTipMode::default(),
             ascii_tip_follow_cursor: false,
             layout_settings: LayoutSettings::default(),
-            corner_style: CornerStyle::Circular,
+            corner_style: CornerStyle::Legacy,
             colors: Palette::default(),
             dark_colors: None,
             candidate_limit: 100,
@@ -213,6 +214,7 @@ pub struct LegacyBackend<H: LegacyLayoutServices> {
     reversed: bool,
     sticky: placement::Sticky,
     frame_size: (f32, f32),
+    capture_bounds: Rect,
     presentation_id: u64,
     composition_key: String,
     pressed: Option<PressedCandidate>,
@@ -249,6 +251,7 @@ impl<H: LegacyLayoutServices> LegacyBackend<H> {
             reversed: false,
             sticky: placement::Sticky::default(),
             frame_size: (0.0, 0.0),
+            capture_bounds: Rect::default(),
             presentation_id: 0,
             composition_key: String::new(),
             pressed: None,
@@ -333,7 +336,7 @@ impl<H: LegacyLayoutServices> LegacyBackend<H> {
             self.candidate_hits
                 .iter()
                 .find(|(i, r)| *i == self.highlighted && contains(*r))
-                .map_or(panel, |(_, r)| *r),
+                .map_or(self.capture_bounds, |(_, r)| *r),
         )
     }
 }
@@ -506,6 +509,7 @@ impl<H: LegacyLayoutServices> UiBackend for LegacyBackend<H> {
         self.page_hits.clone_from(&page_hits);
         self.highlighted = model.context.highlighted;
         self.frame_size = size;
+        self.capture_bounds = output.capture_bounds;
         self.presentation_id = self.presentation_id.wrapping_add(1);
         self.hover_context = Some(model.context.clone());
         self.repaint_requested = false;

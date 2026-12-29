@@ -104,6 +104,19 @@ impl Draft {
         } else {
             path.extend(key.split('.'));
         }
+        if backend == "legacy"
+            && key == "style.layout.border_width"
+            && ["backends", "legacy", "style", "layout", "border"]
+                .iter()
+                .try_fold(self.document.as_item(), |node, key| {
+                    node.as_table_like()?.get(*key)
+                })
+                .is_some()
+        {
+            // Edit the effective key, preserving its comments and spelling.
+            // Writing border_width alone would be masked by the primary border.
+            *path.last_mut().unwrap() = "border";
+        }
         let palette =
             backend == "legacy" && matches!(key, "style.color_scheme" | "style.color_scheme_dark");
         if palette
@@ -247,21 +260,16 @@ fn legacy_values(config: &UiConfig) -> io::Result<toml::Value> {
                 .into(),
         );
     }
+    for (key, size) in [
+        ("font_point", resolved.font_size),
+        ("label_font_point", resolved.label_font_size),
+        ("comment_font_point", resolved.comment_font_size),
+    ] {
+        style.insert(key.into(), (size * 72.0 / 96.0).into());
+    }
     style.insert(
-        "label_font_point".into(),
-        settings
-            .style
-            .label_font_point
-            .unwrap_or(settings.style.font_point)
-            .into(),
-    );
-    style.insert(
-        "comment_font_point".into(),
-        settings
-            .style
-            .comment_font_point
-            .unwrap_or(settings.style.font_point)
-            .into(),
+        "layout".into(),
+        toml::Value::try_from(&resolved.layout_settings).map_err(invalid)?,
     );
     let kind = match resolved.layout {
         crate::ui::backends::legacy::CompositionLayout::Vertical => "vertical",
@@ -513,6 +521,55 @@ fn palette_fields(schema: &mut SettingsSchema, config: &UiConfig) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_form_displays_corrected_values_and_edits_the_effective_border_key() {
+        let file = crate::test_support::SignalFile::new("settings-negative-compat");
+        let source = "backend='legacy'\n[backends.legacy.style]\nfont_point=-18\nlabel_font_point=-9\ncomment_font_point=0\n[backends.legacy.style.layout]\nborder=-3 # border comment\nborder_width=7\nspacing=-2\nhilite_padding_y=-4\n";
+        fs::write(file.path(), source).unwrap();
+        let mut draft = Draft::load(file.path().into()).unwrap();
+        let schema = crate::ui::settings::schema("legacy").unwrap();
+        for (key, expected) in [
+            ("style.font_point", 12.0),
+            ("style.label_font_point", 9.0),
+            ("style.comment_font_point", 0.0),
+            ("style.layout.border_width", 3.0),
+            ("style.layout.spacing", 8.0),
+            ("style.layout.hilite_padding_y", 4.0),
+        ] {
+            let field = schema.fields.iter().find(|f| f.key == key).unwrap();
+            assert_eq!(
+                draft.field("legacy", field).unwrap(),
+                EditorValue::Number(expected),
+                "{key}"
+            );
+        }
+        assert!(!draft.dirty());
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+        draft
+            .set(
+                "legacy",
+                "style.layout.border_width",
+                &EditorValue::Number(2.0),
+            )
+            .unwrap();
+        let BackendConfig::Legacy(preview) = draft.resolve("legacy").unwrap() else {
+            panic!()
+        };
+        assert_eq!(preview.global_style().layout_settings.border_width, 2.0);
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), source);
+        draft.save().unwrap();
+        let saved = fs::read_to_string(file.path()).unwrap();
+        assert!(saved.contains("# border comment") && saved.contains("font_point=-18"));
+        let config = draft.config().unwrap();
+        assert_eq!(
+            config.backends["legacy"]["style"]["layout"]["border"].as_float(),
+            Some(2.0)
+        );
+        assert_eq!(
+            config.backends["legacy"]["style"]["layout"]["border_width"].as_integer(),
+            Some(7)
+        );
+    }
     #[test]
     fn legacy_form_reads_parser_defaults_aliases_and_updates_preview_layout() {
         use crate::ui::backends::legacy::CompositionLayout;

@@ -130,6 +130,12 @@ pub struct TextFlowSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum SceneNode {
+    /// Rounded corners in clockwise order: top-left, top-right, bottom-right,
+    /// bottom-left. Only FillRect, StrokeRect and Shadow children are accepted.
+    RoundedCorners {
+        corners: [bool; 4],
+        child: Box<SceneNode>,
+    },
     FillRect {
         rect: Rect,
         color: Color,
@@ -263,6 +269,19 @@ impl RenderScene {
                     && rect.height >= 0.0
             };
             match value {
+                SceneNode::RoundedCorners { child, .. } => {
+                    if !capabilities.per_corner_rounding
+                        || !matches!(
+                            child.as_ref(),
+                            SceneNode::FillRect { .. }
+                                | SceneNode::StrokeRect { .. }
+                                | SceneNode::Shadow { .. }
+                        )
+                    {
+                        return Err("renderer cannot represent per-corner rectangle");
+                    }
+                    node(child, capabilities)?;
+                }
                 SceneNode::FillRect {
                     rect,
                     corner_radius,
@@ -420,6 +439,11 @@ impl RenderScene {
                     }
                     bounded(children, depth + 1, remaining, capabilities)?;
                 } else {
+                    if matches!(value, SceneNode::RoundedCorners { .. }) {
+                        *remaining = remaining
+                            .checked_sub(1)
+                            .ok_or("scene node count exceeded")?;
+                    }
                     node(value, capabilities)?;
                 }
             }
@@ -447,6 +471,8 @@ impl RenderScene {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RendererCapabilities {
+    #[serde(default)]
+    pub per_corner_rounding: bool,
     #[serde(default)]
     pub acrylic_background: bool,
     pub vertical_text: bool,
@@ -539,6 +565,8 @@ pub enum AntialiasMode {
 pub enum CornerStyle {
     #[default]
     Circular,
+    /// Cubic corners with a 0.382-radius control inset, matching WeaselUI.
+    Legacy,
     Continuous,
 }
 
@@ -600,6 +628,7 @@ impl SceneOutput {
         }
         fn bounded(nodes: &[SceneNode]) -> bool {
             nodes.iter().all(|node| match node {
+                SceneNode::RoundedCorners { child, .. } => bounded(std::slice::from_ref(child)),
                 SceneNode::FillRect {
                     rect: bounds,
                     corner_radius,
@@ -701,10 +730,10 @@ pub fn validate_surfaces(
         nodes
             .iter()
             .map(|node| {
-                1 + if let SceneNode::Clip { children, .. } = node {
-                    count(children)
-                } else {
-                    0
+                1 + match node {
+                    SceneNode::Clip { children, .. } => count(children),
+                    SceneNode::RoundedCorners { .. } => 1,
+                    _ => 0,
                 }
             })
             .sum()
@@ -866,6 +895,7 @@ impl UiRenderer for RecordingRenderer {
 
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities {
+            per_corner_rounding: true,
             acrylic_background: true,
             vertical_text: true,
             text_wrapping: true,
@@ -908,6 +938,41 @@ impl UiRenderer for RecordingRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_corner_nodes_require_capability_primitive_child_and_full_budget() {
+        let node = SceneNode::RoundedCorners {
+            corners: [true, false, false, true],
+            child: Box::new(SceneNode::FillRect {
+                rect: Rect::default(),
+                color: Color::TRANSPARENT,
+                corner_radius: 4.0,
+            }),
+        };
+        let mut scene = RenderScene {
+            nodes: vec![node.clone()],
+            ..Default::default()
+        };
+        let caps = RecordingRenderer::default().capabilities();
+        assert!(scene.validate(caps).is_ok());
+        assert!(
+            scene
+                .validate(RendererCapabilities {
+                    per_corner_rounding: false,
+                    ..caps
+                })
+                .is_err()
+        );
+        scene.nodes = vec![SceneNode::RoundedCorners {
+            corners: [true; 4],
+            child: Box::new(node.clone()),
+        }];
+        assert!(scene.validate(caps).is_err());
+        scene.nodes = vec![node.clone(); 1024];
+        assert!(scene.validate(caps).is_ok());
+        scene.nodes.push(node);
+        assert!(scene.validate(caps).is_err());
+    }
 
     #[test]
     fn external_scenes_bound_physical_area_geometry_and_text_across_surfaces() {

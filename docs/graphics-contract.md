@@ -23,6 +23,13 @@ UI、模块、脚本和清单必须成套更新。
 移除 custom ID 释放窗口；render 与 pointer 输出使用同样的同步规则。
 
 `RenderScene` 支持填充、线条、描边、阴影、文字、图片和嵌套裁剪。
+`RoundedCorners { corners, child }` 为单个 FillRect/StrokeRect/Shadow 指定四角
+是否圆角，顺序为左上、右上、右下、左下；不接受嵌套包装或其他子节点。
+需要 `per_corner_rounding = true`，目前由 DirectComposition 提供。包装及子节点
+各计一个节点；子节点仍校验几何、阴影能力和外部预算。该项为 ABI 2 的能力扩展，
+旧 renderer 未声明能力时必须回退为已有 primitive 或报错。
+DirectComposition 的 `corner_style` 支持 `circular` 圆弧、`legacy`（0.382 控制点
+Bézier）和 `continuous`（0.42 控制点近似）；legacy 后端默认选择 `legacy`。
 文字使用完整 `FontSpec`、`TextFlowSpec`、`TextLineSpacing` 和可选 caret。
 测量使用 `TextLayoutRequest` 的同一套字体/flow/行距描述。
 `max_width` 无显式 flow 时按 whole-word 折行；显式 Character/WholeWord

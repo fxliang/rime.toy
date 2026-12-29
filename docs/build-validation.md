@@ -29,6 +29,20 @@ UI 功能与桌面验收边界见[迁移状态](ui-migration.md)。
 
 ## 验证命令
 
+2026-12-29 legacy 对标修复的本地 Windows x64 验证：
+
+```powershell
+cargo.exe test --locked --no-default-features --features lua-ui,settings-ui --lib -- --test-threads=1
+cargo.exe test --locked -p rime-toy-ui-graphics
+cargo.exe build --locked --release --target x86_64-pc-windows-msvc --no-default-features --features lua-ui,settings-ui --bin rime-toy-ui --bin rime-toy-settings
+```
+
+参数读取对标补齐后的最新结果分别为 202 passed / 6 ignored 与 6 passed。包含负值
+容错、字号回退、六布局及设置模型回归；另有 16 种逐角组合、三种曲线、
+100%/125%/150% DPI 的原生路径及隐藏窗口呈现；未执行新旧桌面截图像素对比。
+UI 和设置程序 x64 Release 构建通过，产物在 `target/x86_64-pc-windows-msvc/release/`；
+本批 x86/ARM64 验证仍待完成。
+
 在具备相应工具链的 Windows 环境执行；将 target 替换为待验证架构。
 PowerShell 的测试参数分隔符使用引号，避免被 shell 消耗：
 

@@ -224,7 +224,8 @@ impl<'de> Deserialize<'de> for LayoutSettings {
             min_height: f.min_height.unwrap_or(defaults.min_height),
             max_width: f.max_width.unwrap_or(defaults.max_width),
             max_height: f.max_height.unwrap_or(defaults.max_height),
-            border_width: f.border_width.or(f.border).unwrap_or(defaults.border_width),
+            // LoadWeaselUIStyle reads border first, then its border_width alias.
+            border_width: f.border.or(f.border_width).unwrap_or(defaults.border_width),
             corner_radius: f
                 .corner_radius
                 .or(f.round_corner)
@@ -263,7 +264,7 @@ impl Default for LayoutSettings {
             border_width: 0.0,
             corner_radius: 8.0,
             hilited_corner_radius: 4.0,
-            corner_style: CornerStyle::Circular,
+            corner_style: CornerStyle::Legacy,
             shadow_radius: 0.0,
             shadow_offset_x: 0.0,
             shadow_offset_y: 0.0,
@@ -318,6 +319,27 @@ impl BackendSettings {
         };
         let s = &self.style;
         let mut layout_settings = s.layout.clone();
+        // Legacy accepts accidental minus signs on lengths. Normalize the
+        // effective copy, after aliases/overlays, also for programmatic callers.
+        // Margins and shadow offsets have meaningful signs and are excluded.
+        for value in [
+            &mut layout_settings.spacing,
+            &mut layout_settings.candidate_spacing,
+            &mut layout_settings.hilite_spacing,
+            &mut layout_settings.hilite_padding_x,
+            &mut layout_settings.hilite_padding_y,
+            &mut layout_settings.min_width,
+            &mut layout_settings.min_height,
+            &mut layout_settings.max_width,
+            &mut layout_settings.max_height,
+            &mut layout_settings.border_width,
+            &mut layout_settings.corner_radius,
+            &mut layout_settings.hilited_corner_radius,
+            &mut layout_settings.shadow_radius,
+        ] {
+            *value = value.abs();
+        }
+        layout_settings.hilite_padding = layout_settings.hilite_padding.map(f32::abs);
         let l = &layout_settings;
         let range = |name: &str, value: f32, min: f32, max: f32| {
             if !value.is_finite() || !(min..=max).contains(&value) {
@@ -326,16 +348,20 @@ impl BackendSettings {
                 Ok(())
             }
         };
-        range("font_point", s.font_point, 1.0, 256.0)?;
+        // Nonfinite input is malformed, not the legacy <= 0 fallback case.
+        let font_point = if s.font_point.is_finite() && s.font_point <= 0.0 {
+            12.0
+        } else {
+            s.font_point
+        };
+        // The original loader rereads the raw font_point key for role fallback
+        // and then takes abs; it does not inherit the repaired primary value.
+        let label_font_point = s.label_font_point.unwrap_or(s.font_point).abs();
+        let comment_font_point = s.comment_font_point.unwrap_or(s.font_point).abs();
+        range("font_point", font_point, 1.0, 256.0)?;
         for (name, value) in [
-            (
-                "label_font_point",
-                s.label_font_point.unwrap_or(s.font_point),
-            ),
-            (
-                "comment_font_point",
-                s.comment_font_point.unwrap_or(s.font_point),
-            ),
+            ("label_font_point", label_font_point),
+            ("comment_font_point", comment_font_point),
         ] {
             if value != 0.0 {
                 range(name, value, 1.0, 256.0)?;
@@ -371,16 +397,14 @@ impl BackendSettings {
         ] {
             range(name, value, 0.0, 8192.0)?;
         }
-        if (l.max_width > 0.0 && l.max_width < l.min_width)
-            || (l.max_height > 0.0 && l.max_height < l.min_height)
-        {
-            return Err("layout maximum must be zero or at least the minimum".into());
+        if let Some(padding) = l.hilite_padding {
+            range("hilite_padding", padding, 0.0, 256.0)?;
         }
         let label_format = LabelFormat::parse(&s.label_format)?;
         for (name, value) in [("linespacing", l.linespacing), ("baseline", l.baseline)] {
             range(name, value as f32, 0.0, 1000.0)?;
         }
-        let layout = match l.kind.as_deref() {
+        let mut layout = match l.kind.as_deref() {
             Some("vertical") => CompositionLayout::Vertical,
             Some("horizontal") => CompositionLayout::Horizontal,
             Some("vertical_text") => CompositionLayout::VerticalText,
@@ -401,11 +425,33 @@ impl BackendSettings {
                 _ => CompositionLayout::Vertical,
             },
         };
+        // Upstream reapplies this combination after layout.type has been read.
+        if s.fullscreen
+            && (s.vertical_text || s.text_orientation == Some(TextOrientation::Vertical))
+        {
+            layout = CompositionLayout::VerticalTextFullscreen;
+        }
         // 旧版 _UpdateUIStyle：当前未实现 inline_preedit，编码区始终按
         // !inline_preedit 布局。高亮 padding 会向外扩张，必须同时加大
         // spacing/hilite_spacing，避免软光标或相邻文字被高亮背景压住。
         let l = &mut layout_settings;
-        if layout.is_vertical_text() {
+        match layout {
+            CompositionLayout::VerticalFullscreen | CompositionLayout::HorizontalFullscreen => {
+                l.max_width = 0.0;
+            }
+            CompositionLayout::VerticalTextFullscreen => l.max_height = 0.0,
+            _ => {}
+        }
+        // Validate effective limits, after the fullscreen axis is disabled.
+        // Nonfinite and out-of-budget source values were already rejected above.
+        if (l.max_width > 0.0 && l.max_width < l.min_width)
+            || (l.max_height > 0.0 && l.max_height < l.min_height)
+        {
+            return Err("layout maximum must be zero or at least the minimum".into());
+        }
+        // Deliberately match the original equality check: vertical-text
+        // fullscreen uses the non-vertical-text spacing branch.
+        if layout == CompositionLayout::VerticalText {
             l.spacing = l.spacing.max(l.hilite_padding_x * 2.0);
             l.candidate_spacing = l.candidate_spacing.max(l.hilite_padding_x * 2.0);
             if s.vertical_text_with_wrap {
@@ -464,9 +510,9 @@ impl BackendSettings {
             layout,
             corner_style: layout_settings.corner_style,
             antialias_mode: s.antialias_mode,
-            font_size: s.font_point * 96.0 / 72.0,
-            label_font_size: s.label_font_point.unwrap_or(s.font_point) * 96.0 / 72.0,
-            comment_font_size: s.comment_font_point.unwrap_or(s.font_point) * 96.0 / 72.0,
+            font_size: font_point * 96.0 / 72.0,
+            label_font_size: label_font_point * 96.0 / 72.0,
+            comment_font_size: comment_font_point * 96.0 / 72.0,
             label_font_faces: role_faces(&s.label_font_face)?,
             comment_font_faces: role_faces(&s.comment_font_face)?,
             font_faces,
@@ -488,6 +534,142 @@ impl BackendSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_lengths_correct_accidental_minus_signs_but_preserve_signed_fields() {
+        let settings: BackendSettings = toml::from_str(
+            r#"
+            [style]
+            label_font_point=-9
+            comment_font_point=-15
+            [style.layout]
+            min_width=-100
+            max_width=-400
+            min_height=-20
+            max_height=-200
+            spacing=-21
+            candidate_spacing=-22
+            hilite_spacing=-23
+            hilite_padding=-5
+            hilite_padding_x=-3
+            border=-2
+            border_width=-7
+            round_corner=-8
+            corner_radius=-10
+            shadow_radius=-4
+            margin_x=-1
+            margin_y=-30
+            shadow_offset_x=-6
+            shadow_offset_y=-7
+        "#,
+        )
+        .unwrap();
+        let style = settings.resolve().unwrap();
+        let l = &style.layout_settings;
+        assert_eq!(
+            (style.label_font_size, style.comment_font_size),
+            (12.0, 20.0)
+        );
+        assert_eq!(
+            (l.min_width, l.max_width, l.min_height, l.max_height),
+            (100.0, 400.0, 20.0, 200.0)
+        );
+        assert_eq!(
+            (l.spacing, l.candidate_spacing, l.hilite_spacing),
+            (21.0, 22.0, 23.0)
+        );
+        assert_eq!((l.hilite_padding_x, l.hilite_padding_y), (3.0, 5.0));
+        assert_eq!(
+            (l.border_width, l.corner_radius, l.hilited_corner_radius),
+            (2.0, 10.0, 8.0)
+        );
+        assert_eq!((l.margin_x, l.margin_y), (-3.0, -30.0));
+        assert_eq!(
+            (l.shadow_radius, l.shadow_offset_x, l.shadow_offset_y),
+            (4.0, -6.0, -7.0)
+        );
+        // Reading/resolving does not repair the user's source in place.
+        assert_eq!(settings.style.layout.spacing, -21.0);
+        let roundtrip: BackendSettings =
+            toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(roundtrip.resolve().unwrap(), style);
+    }
+
+    #[test]
+    fn primary_and_role_font_fallbacks_match_weasel_read_order() {
+        for (font, primary, role) in [(0.0, 12.0, 0.0), (-18.0, 12.0, 18.0), (24.0, 24.0, 24.0)] {
+            let mut settings = BackendSettings::default();
+            settings.style.font_point = font;
+            let style = settings.resolve().unwrap();
+            assert_eq!(style.font_size, primary * 96.0 / 72.0);
+            assert_eq!(
+                (style.label_font_size, style.comment_font_size),
+                (role * 96.0 / 72.0, role * 96.0 / 72.0)
+            );
+            settings.style.label_font_point = Some(-9.0);
+            settings.style.comment_font_point = Some(0.0);
+            let style = settings.resolve().unwrap();
+            assert_eq!(
+                (style.label_font_size, style.comment_font_size),
+                (12.0, 0.0)
+            );
+        }
+        for key in ["font_point", "label_font_point", "comment_font_point"] {
+            for value in ["nan", "inf", "-inf"] {
+                let settings: BackendSettings =
+                    toml::from_str(&format!("[style]\n{key}={value}")).unwrap();
+                assert!(settings.resolve().unwrap_err().contains(key));
+            }
+        }
+    }
+
+    #[test]
+    fn six_layouts_use_original_spacing_branches_and_disabled_fullscreen_axis() {
+        for (kind, expected) in [
+            ("vertical", (18.0, 18.0, 2.0, 400.0, 200.0)),
+            ("horizontal", (18.0, 4.0, 2.0, 400.0, 200.0)),
+            ("vertical_text", (4.0, 18.0, 9.0, 400.0, 200.0)),
+            ("vertical+fullscreen", (18.0, 18.0, 2.0, 0.0, 200.0)),
+            ("horizontal+fullscreen", (18.0, 4.0, 2.0, 0.0, 200.0)),
+            ("vertical_text+fullscreen", (18.0, 4.0, 2.0, 400.0, 0.0)),
+        ] {
+            let settings: BackendSettings = toml::from_str(&format!(
+                "[style]\nvertical_text_with_wrap=true\n[style.layout]\ntype='{kind}'\nspacing=-1\ncandidate_spacing=-1\nhilite_spacing=-1\nhilite_padding_x=-2\nhilite_padding_y=-9\nmax_width=-400\nmax_height=-200"
+            )).unwrap();
+            let l = settings.resolve().unwrap().layout_settings;
+            assert_eq!(
+                (
+                    l.spacing,
+                    l.candidate_spacing,
+                    l.hilite_spacing,
+                    l.max_width,
+                    l.max_height
+                ),
+                expected,
+                "{kind}"
+            );
+        }
+        for orientation in ["vertical_text=true", "text_orientation='vertical'"] {
+            let settings: BackendSettings = toml::from_str(&format!(
+                "[style]\nfullscreen=true\n{orientation}\n[style.layout]\ntype='horizontal'\nmin_height=200\nmax_height=-10"
+            )).unwrap();
+            let style = settings.resolve().unwrap();
+            assert_eq!(style.layout, CompositionLayout::VerticalTextFullscreen);
+            assert_eq!(style.layout_settings.max_height, 0.0);
+        }
+        for invalid in [
+            "type='vertical'\nmin_width=-200\nmax_width=-100",
+            "type='horizontal+fullscreen'\nmax_width=nan",
+            "type='vertical_text+fullscreen'\nmax_height=-9000",
+            "spacing=-257",
+            "hilite_padding=-inf",
+            "corner_radius=nan",
+        ] {
+            let settings: BackendSettings =
+                toml::from_str(&format!("[style.layout]\n{invalid}")).unwrap();
+            assert!(settings.resolve().is_err(), "{invalid}");
+        }
+    }
 
     #[test]
     fn font_aliases_resolve_all_roles_without_changing_ranges_or_modifiers() {
@@ -850,9 +1032,9 @@ mod tests {
             (0, 0x9fff)
         );
         for invalid in [
-            "label_font_point=-1",
+            "label_font_point=-257",
             "comment_font_point=0.5",
-            "font_point=0",
+            "font_point=nan",
             "font_face='Arial:boldd'",
             "label_format='%d'",
             "comment_font_face='Arial:0:9:0'",
@@ -998,7 +1180,7 @@ mod tests {
             "border_width",
         ] {
             let settings: BackendSettings =
-                toml::from_str(&format!("[style.layout]\n{field}=-1")).unwrap();
+                toml::from_str(&format!("[style.layout]\n{field}=-257")).unwrap();
             assert!(settings.resolve().is_err(), "{field}");
         }
     }
@@ -1077,7 +1259,7 @@ border_width = 1
         let l = style.layout_settings;
         assert_eq!((l.hilite_padding_x, l.hilite_padding_y), (2.0, 8.0));
         assert_eq!((l.corner_radius, l.hilited_corner_radius), (6.0, 10.0));
-        assert_eq!(l.border_width, 1.0);
+        assert_eq!(l.border_width, 3.0);
         assert_eq!(style.label_format.as_str(), "");
         let config: BackendSettings =
             toml::from_str("[style.layout]\nround_corner=7\nhilited_corner_radius=2").unwrap();

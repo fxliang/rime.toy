@@ -569,6 +569,12 @@ impl HwndDirect2DRenderer {
                     *corner_radius,
                 );
             }
+            SceneNode::RoundedCorners { .. } => {
+                return Err(windows::core::Error::new(
+                    E_INVALIDARG,
+                    "HWND renderer does not support per-corner rectangles",
+                ));
+            }
             SceneNode::Clip {
                 rect: bounds,
                 children,

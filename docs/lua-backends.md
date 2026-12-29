@@ -67,6 +67,9 @@ are rejected. Update host/UI executables, scripts, manifests and resources
 together; restart the UI after replacing the executable.
 
 `examples/lua-backends/example.lua/` demonstrates a candidate panel.
+Its manifest defaults to `direct_composition` so pixels outside rounded corners
+can remain transparent. `hwnd_direct2d` is still selectable but uses an opaque
+window surface. An explicit renderer setting overrides the manifest default.
 `examples/lua-backends/abc.lua/` implements classic gray borders, numbered purple
 candidates, right-aligned comments, paging buttons, pressed states and preedit
 caret. Its input, candidate and mode windows use separate surfaces; placement

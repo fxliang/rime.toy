@@ -191,7 +191,23 @@ margin_x = 16
 
 优先级为“默认值 → 全局原始字段 → 当前方案原始字段”，嵌套 `layout` 逐字段合并，然后统一补默认值、解析字体继承和校验。切换时始终从全局开始，不继承上一个方案。未单独指定序号字号时，方案改变正文字号会连带改变序号；全局已明确指定的序号字号则保留。`color_scheme_dark` 未覆盖时仍继承全局，与 `color_scheme` 独立。
 
-既有显式字段规则继续适用：继承的 `layout.type` 仍优先于兼容布尔值，改变布局应覆盖 `layout.type`；继承的 `hilite_padding_x/y` 仍优先于 `hilite_padding`，需要改变时直接覆盖 x/y。没有“删除继承字段”的特殊语法。
+既有显式字段规则继续适用：继承的 `layout.type` 通常优先于兼容布尔值，改变布局应覆盖 `layout.type`；例外是 `fullscreen=true` 同时启用 `vertical_text` 或竖写 `text_orientation`，按原版强制竖排文字全屏。继承的 `hilite_padding_x/y` 仍优先于 `hilite_padding`，需要改变时直接覆盖 x/y。没有“删除继承字段”的特殊语法。
+
+### Legacy 参数容错
+
+手工编辑误输入负号时，尺寸、间距、padding、边框、圆角、阴影半径及序号/注释字号
+取绝对值，再执行范围校验与 padding/spacing 大小比较。margin 和阴影偏移保留符号，
+分别用于隐藏候选和控制偏移方向。主字号为有限数且不大于 0 时回退到 12；未指定的
+序号/注释字号按原版读取原始主字号再取绝对值，例如 `font_point=-18` 得到正文 12、
+序号/注释 18，`font_point=0` 得到正文 12、序号/注释隐藏。
+
+`border` 优先于别名 `border_width`；两轴 padding 优先于通用 padding，具体圆角
+优先于 `round_corner`。横排/竖排全屏将有效 `max_width` 置零，竖排文字全屏将有效
+`max_height` 置零；竖排文字全屏的间距比较采用原版非普通竖排文字分支。
+归一化在全局→方案→应用原始字段合并后进行，不自动改写文件。设置表单显示有效值，
+普通长度输入仍为非负范围；修改边框时优先更新已有 `border` 并保留其注释。
+错误类型、未知字段/枚举、NaN/无穷、超范围数据及仍生效的非零 `max < min` 继续报错，
+热重载失败保留旧配置。
 
 所有方案表在启动/重载时一起校验，包括当前未使用的方案；任一方案配置错误会拒绝整份新配置，热重载保留旧样式表和字体资源。保存后按现有 watch_files 流程重载，立即应用当前方案；删除覆盖表会恢复全局。切换方案不读文件或重建字体集，host/UI 协议沿用现有 schema_id 和 revision，不新增样式字段。自动化已覆盖真实 DLL 的空闲方案切换和 UI 选择链路，实际桌面显示仍待验收。
 
@@ -244,7 +260,7 @@ candidate_border_color = "#708090ff"
 
 `color_format` 支持 `abgr`、`argb` 和 `rgba`。颜色接受整数、`#`、`0x` 或 `0X` 前缀，以及 3/4/6/8 位十六进制字符串；字符串形式可以表达完全透明色。省略 alpha 的颜色使用不透明 alpha。候选背景和边框、编码区选中背景及各角色继承遵循旧版的 fallback 关系。Windows 发送主题设置变化时，UI 会刷新到 `color_scheme_dark`；没有该字段时继续使用普通主题。
 
-圆角仍位于 `[backends.legacy.style.layout]`。`corner_style = "circular"` 使用旧版圆弧；`corner_style = "continuous"` 使用连续曲率 Bézier 轮廓，直边进入圆角时更平滑，视觉上接近 macOS 的连续圆角。它是几何近似，不声称复刻 Apple 的私有曲线；背景和边框共用同一轮廓，半径仍受矩形尺寸限制。
+圆角仍位于 `[backends.legacy.style.layout]`。默认 `corner_style = "legacy"` 使用 WeaselUI 的 0.382 半径控制点 Bézier；`circular` 使用圆弧；`continuous` 使用连续曲率 Bézier 近似，视觉上接近 macOS。它不声称复刻 Apple 的私有曲线。背景、边框和阴影共用轮廓；贴边候选及选区根据首末项、换行/换列和方向选择逐角圆角，半径仍受矩形尺寸限制。
 
 阴影使用旧版字段名，在布局中设置模糊和偏移，在所选主题中设置颜色：
 
@@ -421,7 +437,7 @@ Host 只傳遞物理螢幕座標的輸入錨點矩形；候選窗尺寸、游標
 
 可选 caret 探针的配置、构建和验证边界见[探针说明](../resource/caret-hook-origin.md)。默认关闭，修改后需重启主程序；ARM64 使用普通定位回退，真实应用与跨 DPI 仍待桌面验收。
 
-legacy 的 `[backends.legacy.style]` 支持 `preedit_type = "composition" | "preview" | "preview_all"`，分別顯示原始編碼、引擎提交預覽、帶標籤/註釋的整頁預覽；可在 schema/app 樣式中覆蓋，不改引擎候選與提交。`text_orientation = "vertical"` 為舊版竪寫別名，顯式 `layout.type` 優先。滑鼠按下候選只高亮，釋放到同一候選才提交；移出釋放或換頁/樣式/目標會取消舊按壓。按壓標記縮小，一秒後恢復，長按釋放仍可提交。
+legacy 的 `[backends.legacy.style]` 支持 `preedit_type = "composition" | "preview" | "preview_all"`，分別顯示原始編碼、引擎提交預覽、帶標籤/註釋的整頁預覽；可在 schema/app 樣式中覆蓋，不改引擎候選與提交。`text_orientation = "vertical"` 為舊版竪寫別名，顯式 `layout.type` 通常優先，全屏竪寫組合例外，見上方參數容錯。滑鼠按下候選只高亮，釋放到同一候選才提交；移出釋放或換頁/樣式/目標會取消舊按壓。按壓標記縮小，一秒後恢復，長按釋放仍可提交。
 
 ## 构建验证
 
@@ -496,7 +512,7 @@ watch_files = ["rime.toy.toml", "rime.toy.ui.toml"]
 
 文件缺失、语法错误或应用规则非法时保留旧配置；数据目录、`rime`、`use_caret_hook` 或未知宿主字段改变时拒绝**整次**重载，日志标记 `HOST CONFIG RELOAD REJECTED` 和需重启字段。请重启整个主程序应用这些变更。新监听/定位资源准备失败也保留旧配置；有效配置被接受后若引擎暂不可用，则记录 `APP OPTIONS RELOAD PENDING` 并继续重试。其他明确列入 watch_files 的文件变化至少去抖 300ms 后触发自动部署；维护/停用期间延后，删除监听取消待处理项。不要监听部署输出，以免反复部署。监视使用修改时间和文件长度，不保证检测到刻意保留这两个属性的修改。IPC 协议为 6，host/UI 需使用同批构建。自动化覆盖配置和规则替换，实际保存后的桌面行为仍待验收。
 
-排查配置未生效：DebugView++ 中查看 `[startup] UI EXECUTABLE` 和 `UI CONFIG` 的实际 EXE/配置路径及生效布局、字号、margin/padding；`source=defaults (file missing)` 表示没有找到配置。`layout.type` 优先于 `horizontal` / `vertical_text` / `fullscreen`，已有显式 type 时改布尔值不会切换布局。请修改运行目录内的 `.toml`，不是 `.example` 或另一套 EXE 旁的配置。
+排查配置未生效：DebugView++ 中查看 `[startup] UI EXECUTABLE` 和 `UI CONFIG` 的实际 EXE/配置路径及生效布局、字号、margin/padding；`source=defaults (file missing)` 表示没有找到配置。`layout.type` 通常优先于兼容布尔值，但 `fullscreen=true` 加竖写标志会强制竖排文字全屏。请修改运行目录内的 `.toml`，不是 `.example` 或另一套 EXE 旁的配置。
 
 `.cargo/config.toml` 为 Windows MSVC 构建启用静态 CRT，两个 EXE 无需额外部署 `vcruntime140.dll`。宿主仍动态链接 `rime.dll`；更换 librime 发行包时需另外检查其运行库依赖。
 

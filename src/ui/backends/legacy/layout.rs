@@ -270,6 +270,11 @@ impl LayoutCanvas {
             },
             candidate_hits: self.candidate_hits,
             page_hits: self.page_hits,
+            capture_bounds: Rect {
+                width: self.size.0,
+                height: self.size.1,
+                ..Default::default()
+            },
         }
     }
 }
@@ -314,6 +319,71 @@ fn shadow_node(
         offset,
         corner_radius: radius,
     }
+}
+
+fn is_shadow(node: &SceneNode) -> bool {
+    match node {
+        SceneNode::Shadow { .. } => true,
+        SceneNode::RoundedCorners { child, .. } => {
+            matches!(child.as_ref(), SceneNode::Shadow { .. })
+        }
+        _ => false,
+    }
+}
+
+fn round_primitive(
+    node: &mut SceneNode,
+    info: super::rounding::RoundInfo,
+    style: &CompositionStyle,
+) {
+    let border = style.layout_settings.border_width;
+    let (radius, deduction) = match node {
+        SceneNode::FillRect { corner_radius, .. } => (corner_radius, border / 2.0),
+        SceneNode::StrokeRect { corner_radius, .. } => (corner_radius, border),
+        SceneNode::Shadow { corner_radius, .. } => (corner_radius, 0.0),
+        _ => return,
+    };
+    if info.hemispherical {
+        *radius = (style.layout_settings.corner_radius - deduction).max(0.0);
+    }
+    if info.corners != [true; 4] {
+        *node = SceneNode::RoundedCorners {
+            corners: info.corners,
+            child: Box::new(node.clone()),
+        };
+    }
+}
+
+/// Original Layout::offsetX/Y, before work-area clipping. Kept independent of
+/// shadow opacity: transparent panel shadows still reserve candidate shadows.
+pub(super) fn surface_insets(style: &CompositionStyle) -> (f32, f32) {
+    let l = &style.layout_settings;
+    let gap = if l.shadow_radius > 0.0 {
+        l.shadow_radius
+            * if l.shadow_offset_x != 0.0 || l.shadow_offset_y != 0.0 {
+                1.5
+            } else {
+                2.0
+            }
+    } else {
+        0.0
+    };
+    (
+        2.0 * l.border_width
+            + gap
+            + if gap > 0.0 {
+                l.shadow_offset_x.abs()
+            } else {
+                0.0
+            },
+        2.0 * l.border_width
+            + gap
+            + if gap > 0.0 {
+                l.shadow_offset_y.abs()
+            } else {
+                0.0
+            },
+    )
 }
 
 fn icon_node(icon: StatusIcon, rect: Rect) -> SceneNode {
@@ -424,7 +494,7 @@ fn text_rows(
             }
             cell.bounds.x = x;
             height = height.max(cell.bounds.height);
-            x += cell.bounds.width + 2.0 * l.hilite_padding_x + style.candidate_spacing;
+            x += cell.bounds.width + style.candidate_spacing;
             end += 1;
         }
         // Reserve either row's potential highlight, regardless of selection.
@@ -442,7 +512,7 @@ fn text_rows(
             cell.bounds.height = height;
         }
         previous_bottom = y + height + below_ink;
-        y += height + 2.0 * l.hilite_padding_y + style.candidate_spacing;
+        y += height + style.candidate_spacing;
         first = end;
     }
 }
@@ -495,7 +565,7 @@ fn text_columns(
             cell.bounds.width = width;
         }
         previous_end = x + width + after;
-        x += width + spacing + if wrap { 0.0 } else { 2.0 * l.hilite_padding_x };
+        x += width + spacing;
         first = end;
     }
     if wrap {
@@ -511,6 +581,7 @@ pub(super) struct LayoutOutput {
     pub presentation: ScenePresentation,
     pub candidate_hits: Vec<(usize, Rect)>,
     pub page_hits: Vec<(bool, Rect)>,
+    pub capture_bounds: Rect,
 }
 
 impl LayoutOutput {
@@ -529,7 +600,7 @@ pub(super) fn compose_scene_output<E>(
     let mut canvas = compose_content(context, status, style, measure)?;
     // Paint every candidate shadow beneath every candidate/text run, including
     // adjacent rows. Keep the panel's own shadow behind its background.
-    let has_panel_shadow = matches!(canvas.nodes.first(), Some(SceneNode::Shadow { .. }));
+    let has_panel_shadow = canvas.nodes.first().is_some_and(is_shadow);
     let mut nodes = std::mem::take(&mut canvas.nodes);
     let inks = std::mem::take(&mut canvas.ink);
     let mut pairs: Vec<_> = nodes
@@ -547,7 +618,7 @@ pub(super) fn compose_scene_output<E>(
     }
     let mut foreground = Vec::new();
     for (node, ink) in pairs {
-        if matches!(node, SceneNode::Shadow { .. }) {
+        if is_shadow(&node) {
             canvas.push_scene(node, Some(ink));
         } else {
             foreground.push((node, ink));
@@ -558,24 +629,19 @@ pub(super) fn compose_scene_output<E>(
     }
     // Only the final layout reserves transparent surface space. Font probes
     // measure content, never shadow pixels, and hits do not include the halo.
-    let mut pad = Insets::default();
+    let mut pad;
     if !canvas.fullscreen {
-        for node in &canvas.nodes {
-            if let SceneNode::Shadow {
-                rect, blur, offset, ..
-            } = node
-            {
-                let spread = (3.0 * blur).ceil();
-                pad.left = pad.left.max(spread - rect.x - offset.0);
-                pad.top = pad.top.max(spread - rect.y - offset.1);
-                pad.right = pad
-                    .right
-                    .max(rect.x + rect.width + offset.0 + spread - canvas.size.0);
-                pad.bottom = pad
-                    .bottom
-                    .max(rect.y + rect.height + offset.1 + spread - canvas.size.1);
-            }
-        }
+        let (x, y) = if icon_only(context, style) {
+            (0.0, 0.0)
+        } else {
+            surface_insets(style)
+        };
+        pad = Insets {
+            left: x,
+            right: x,
+            top: y,
+            bottom: y,
+        };
         let horizontal = (style.work_area_size.0 - canvas.size.0).max(0.0);
         let vertical = (style.work_area_size.1 - canvas.size.1).max(0.0);
         let sx = (horizontal / (pad.left + pad.right).max(1.0)).min(1.0);
@@ -597,8 +663,33 @@ pub(super) fn compose_scene_output<E>(
         }
         canvas.size.0 += pad.left + pad.right;
         canvas.size.1 += pad.top + pad.bottom;
+    } else {
+        let (x, y) = surface_insets(style);
+        pad = Insets {
+            left: x.min(canvas.size.0 / 2.0),
+            right: x.min(canvas.size.0 / 2.0),
+            top: y.min(canvas.size.1 / 2.0),
+            bottom: y.min(canvas.size.1 / 2.0),
+        };
     }
-    Ok(canvas.finish())
+    let mut output = canvas.finish();
+    let l = &style.layout_settings;
+    if style.colors.shadow.is_transparent() && l.shadow_radius > 0.0 {
+        let (offset_x, offset_y) = surface_insets(style);
+        let extra_x =
+            (l.hilite_padding_x + offset_x - 2.0 * l.border_width - l.margin_x.abs()).max(0.0);
+        let extra_y =
+            (l.hilite_padding_y + offset_y - 2.0 * l.border_width - l.margin_y.abs()).max(0.0);
+        let x = (pad.left - extra_x).max(0.0).min(output.size().0 / 2.0);
+        let y = (pad.top - extra_y).max(0.0).min(output.size().1 / 2.0);
+        output.capture_bounds = Rect {
+            x,
+            y,
+            width: (output.size().0 - 2.0 * x).max(0.0),
+            height: (output.size().1 - 2.0 * y).max(0.0),
+        };
+    }
+    Ok(output)
 }
 
 fn compose_content<E>(
@@ -629,7 +720,11 @@ fn compose_content<E>(
         return compose_pass(context, status, style, &mut measure).map(|(canvas, _)| canvas);
     }
     let mut trial = style.clone();
-    let (width, height) = style.work_area_size;
+    let (offset_x, offset_y) = surface_insets(style);
+    // FullScreenLayout compares its inner layout (including both offsets)
+    // against a work area with both offsets removed once more.
+    let width = (style.work_area_size.0 - 4.0 * offset_x).max(1.0);
+    let height = (style.work_area_size.1 - 4.0 * offset_y).max(1.0);
     let mut step = 32_i32;
     let largest = candidate_sizes(style).into_iter().fold(0.0, f32::max);
     let min_delta = 1 - (largest * 72.0 / 96.0).ceil() as i32;
@@ -702,7 +797,6 @@ fn compose_pass<E>(
     let l = &style.layout_settings;
     let colors = &style.colors;
     let vertical = style.layout.is_vertical_text();
-    let wrap = vertical && style.vertical_text_with_wrap;
     let horizontal = matches!(
         style.layout,
         CompositionLayout::Horizontal | CompositionLayout::HorizontalFullscreen
@@ -791,18 +885,10 @@ fn compose_pass<E>(
         })
         .fold(0.0, f32::max);
     let mut page_header = None;
-    let px = l.border_width
-        + if has_candidates && !wrap {
-            l.margin_x.abs() + l.hilite_padding_x
-        } else {
-            l.margin_x.abs().max(l.hilite_padding_x)
-        };
-    let py = l.border_width
-        + if has_candidates && !wrap {
-            l.margin_y.abs() + l.hilite_padding_y
-        } else {
-            l.margin_y.abs().max(l.hilite_padding_y)
-        };
+    // Weasel's real_margin already includes the minimum highlight padding.
+    // Adding it a second time prevents zero-margin themes from reaching edges.
+    let px = l.margin_x.abs().max(l.hilite_padding_x);
+    let py = l.margin_y.abs().max(l.hilite_padding_y);
     let (work_width, work_height) = style.work_area_size;
     let max_width = if style.layout.is_fullscreen() {
         work_width
@@ -833,6 +919,7 @@ fn compose_pass<E>(
     let (mut right, mut bottom) = (px, py);
     let mut previous_end = f32::NEG_INFINITY;
     let mut reverse_groups = Vec::new();
+    let mut header_decorations = Vec::new();
     for text in [&context.preedit, &context.auxiliary] {
         if text.value.is_empty() {
             continue;
@@ -1046,6 +1133,15 @@ fn compose_pass<E>(
         }
         right = right.max(x + width);
         bottom = bottom.max(y + height);
+        header_decorations.push((
+            Rect {
+                x: text_x - l.hilite_padding_x,
+                y: text_y - l.hilite_padding_y,
+                width: box_width + 2.0 * l.hilite_padding_x,
+                height: box_height + 2.0 * l.hilite_padding_y,
+            },
+            command_start..canvas.nodes.len(),
+        ));
         reverse_groups.push((command_start..canvas.nodes.len(), y, height, None));
         if vertical {
             x += width + l.spacing;
@@ -1225,8 +1321,10 @@ fn compose_pass<E>(
         );
     }
     let mut row_decorations = Vec::new();
+    let mut candidate_decorations = Vec::new();
     let mut rtl_commands = Vec::new();
     for (index, cell) in cells.into_iter().enumerate() {
+        let decoration_start = row_decorations.len();
         let command_start = canvas.nodes.len();
         let Rect {
             x,
@@ -1296,16 +1394,17 @@ fn compose_pass<E>(
                 None,
             );
         }
+        candidate_decorations.push(row_decorations[decoration_start..].to_vec());
         if index == context.highlighted
             && let Some(run) = mark.take()
         {
             if bar {
                 let width = (rect.width - 2.0 * l.hilite_padding_x)
-                    .min(rect.width - 2.0 * l.corner_radius)
+                    .min(rect.width - 2.0 * l.hilited_corner_radius)
                     .min(rect.width * 0.618)
                     .max(0.0);
                 let height = (rect.height - 2.0 * l.hilite_padding_y)
-                    .min(rect.height - 2.0 * l.corner_radius)
+                    .min(rect.height - 2.0 * l.hilited_corner_radius)
                     .min(rect.height * 0.618)
                     .max(0.0);
                 let mut mark_rect = if vertical {
@@ -1477,8 +1576,7 @@ fn compose_pass<E>(
         (0.0, 0.0)
     };
     if row_layout {
-        let right_edge =
-            (natural.0.min(canvas.size.0) - l.margin_x.abs() - l.border_width).max(0.0);
+        let right_edge = (natural.0.min(canvas.size.0) - px + l.hilite_padding_x).max(0.0);
         for (index, previous_right) in rtl_commands {
             transform_node(
                 &mut canvas.nodes[index],
@@ -1501,15 +1599,30 @@ fn compose_pass<E>(
             rect.width = (right_edge - rect.x).max(0.0);
         }
     }
-    // Keep candidate strokes inside the same padded cell as the fill/hit box,
-    // matching _HighlightRect's half-border inset (also after full-row expansion).
-    for index in row_decorations {
-        if let SceneNode::StrokeRect { rect, width, .. } = &mut canvas.nodes[index] {
-            let inset = *width / 2.0;
-            rect.x += inset;
-            rect.y += inset;
-            rect.width = (rect.width - *width).max(0.0);
-            rect.height = (rect.height - *width).max(0.0);
+    // _HighlightRect reduces the path radius by half the border, but keeps
+    // the same rectangle. The stroke straddles that path; surface_insets
+    // reserves the outer pixels rather than shrinking the candidate outline.
+    let (text_round, candidate_rounds) = super::rounding::prepare(
+        style,
+        if canvas.fullscreen {
+            natural
+        } else {
+            canvas.size
+        },
+        header_decorations.first().map(|(rect, _)| *rect),
+        &canvas.candidate_hits,
+    );
+    // Selection fills/shadows use the same text-round table as WeaselUI.
+    let mut text_style = style.clone();
+    text_style.layout_settings.border_width = 0.0;
+    for (_, range) in header_decorations {
+        for node in &mut canvas.nodes[range] {
+            round_primitive(node, text_round, &text_style);
+        }
+    }
+    for (indices, info) in candidate_decorations.into_iter().zip(candidate_rounds) {
+        for index in indices {
+            round_primitive(&mut canvas.nodes[index], info, style);
         }
     }
     if style.reversed && style.layout == CompositionLayout::Vertical {
@@ -1527,6 +1640,10 @@ fn compose_pass<E>(
         for (range, y, height, candidate) in reverse_groups {
             let dy = top + bottom - 2.0 * y - height;
             for node in &mut canvas.nodes[range] {
+                if let SceneNode::RoundedCorners { corners, .. } = node {
+                    corners.swap(0, 3);
+                    corners.swap(1, 2);
+                }
                 transform_node(node, (0.0, dy), false, 0.0);
             }
             if let Some(index) = candidate {
@@ -1596,30 +1713,28 @@ fn compose_pass<E>(
             natural.1 = natural.1.max(canvas.size.1 + extra.1);
         }
     }
+    let (inset_x, inset_y) = if canvas.fullscreen {
+        let (x, y) = surface_insets(style);
+        (x.min(canvas.size.0 / 2.0), y.min(canvas.size.1 / 2.0))
+    } else {
+        (0.0, 0.0)
+    };
+    let panel_rect = Rect {
+        x: inset_x,
+        y: inset_y,
+        width: (canvas.size.0 - 2.0 * inset_x).max(0.0),
+        height: (canvas.size.1 - 2.0 * inset_y).max(0.0),
+    };
     canvas.insert_scene(
         0,
-        fill_node(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: canvas.size.0,
-                height: canvas.size.1,
-            },
-            l.corner_radius,
-            colors.background,
-        ),
+        fill_node(panel_rect, l.corner_radius, colors.background),
         None,
     );
     if l.shadow_radius > 0.0 && !colors.shadow.is_transparent() {
         canvas.insert_scene(
             0,
             shadow_node(
-                Rect {
-                    x: 0.0,
-                    y: 0.0,
-                    width: canvas.size.0,
-                    height: canvas.size.1,
-                },
+                panel_rect,
                 l.corner_radius,
                 l.shadow_radius,
                 (l.shadow_offset_x, l.shadow_offset_y),
@@ -1629,16 +1744,10 @@ fn compose_pass<E>(
         );
     }
     if l.border_width > 0.0 && !colors.border.is_transparent() {
-        let inset = l.border_width / 2.0;
         canvas.push_scene(
             stroke_node(
-                Rect {
-                    x: inset,
-                    y: inset,
-                    width: (canvas.size.0 - l.border_width).max(0.0),
-                    height: (canvas.size.1 - l.border_width).max(0.0),
-                },
-                l.corner_radius,
+                panel_rect,
+                (l.corner_radius - l.border_width / 2.0).max(0.0),
                 l.border_width,
                 colors.border,
             ),
@@ -1705,6 +1814,13 @@ fn protect_ink(canvas: &mut LayoutCanvas, limit: (f32, f32), border: f32) -> (f3
 
 fn transform_node(node: &mut SceneNode, offset: (f32, f32), reverse: bool, width: f32) {
     match node {
+        SceneNode::RoundedCorners { corners, child } => {
+            if reverse {
+                corners.swap(0, 1);
+                corners.swap(2, 3);
+            }
+            transform_node(child, offset, reverse, width);
+        }
         SceneNode::FillRect { rect, .. }
         | SceneNode::StrokeRect { rect, .. }
         | SceneNode::Shadow { rect, .. }
@@ -1850,6 +1966,193 @@ pub(super) fn test_measure(
 mod scene_tests {
     use super::*;
     use crate::protocol::model::{Candidate, InputContext, InputStatus, Text};
+
+    fn compatibility_input() -> InputContext {
+        InputContext {
+            preedit: Text {
+                value: "abc".into(),
+                highlight: Some((0, 3)),
+                ..Default::default()
+            },
+            candidates: (0..3)
+                .map(|i| Candidate {
+                    label: format!("{i}"),
+                    text: "candidate".into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn short_mark_depends_on_highlight_radius_not_panel_radius() {
+        let input = compatibility_input();
+        let mut style = CompositionStyle::default();
+        style.colors.highlighted_mark = super::super::Color(1, 2, 3, 255);
+        style.layout_settings.hilited_corner_radius = 2.0;
+        let mark = |style: &CompositionStyle| {
+            compose_scene_output(&input, &InputStatus::default(), style, test_measure)
+                .unwrap()
+                .scene
+                .nodes
+                .into_iter()
+                .find_map(|node| match node {
+                    SceneNode::FillRect { rect, color, .. }
+                        if color == scene_color(style.colors.highlighted_mark) =>
+                    {
+                        Some(rect.height)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        style.layout_settings.corner_radius = 2.0;
+        let expected = mark(&style);
+        style.layout_settings.corner_radius = 80.0;
+        assert!(expected > 0.0);
+        assert_eq!(mark(&style), expected);
+    }
+
+    #[test]
+    fn edge_highlights_share_masks_for_fill_border_shadow_and_reverse() {
+        let mut style = CompositionStyle::default();
+        let l = &mut style.layout_settings;
+        l.margin_x = 0.0;
+        l.margin_y = 0.0;
+        l.border_width = 2.0;
+        l.shadow_radius = 3.0;
+        l.corner_radius = 12.0;
+        l.hilited_corner_radius = 4.0;
+        style.colors.highlighted_shadow = super::super::Color(1, 2, 3, 128);
+        style.colors.highlighted_border = super::super::Color(4, 5, 6, 255);
+        let mut input = compatibility_input();
+        input.highlighted = 2;
+        for reversed in [false, true] {
+            style.reversed = reversed;
+            let output =
+                compose_scene_output(&input, &InputStatus::default(), &style, test_measure)
+                    .unwrap();
+            let expected = if reversed {
+                [true, true, false, false]
+            } else {
+                [false, false, true, true]
+            };
+            for (color, expected_radius) in [
+                (style.colors.highlight, 11.0),
+                (style.colors.highlighted_border, 10.0),
+                (style.colors.highlighted_shadow, 12.0),
+            ] {
+                assert!(
+                    output.scene.nodes.iter().any(|node| match node {
+                        SceneNode::RoundedCorners { corners, child } if *corners == expected =>
+                            match child.as_ref() {
+                                SceneNode::FillRect {
+                                    color: c,
+                                    corner_radius,
+                                    ..
+                                }
+                                | SceneNode::StrokeRect {
+                                    color: c,
+                                    corner_radius,
+                                    ..
+                                }
+                                | SceneNode::Shadow {
+                                    color: c,
+                                    corner_radius,
+                                    ..
+                                } => *c == scene_color(color) && *corner_radius == expected_radius,
+                                _ => false,
+                            },
+                        _ => false,
+                    }),
+                    "missing {color:?} with corners {expected:?}"
+                );
+            }
+            let x = surface_insets(&style).0;
+            assert_eq!(output.candidate_hits[0].1.x, x);
+        }
+    }
+
+    #[test]
+    fn shadow_offsets_and_transparent_capture_follow_legacy_geometry() {
+        let input = compatibility_input();
+        let mut style = CompositionStyle::default();
+        style.layout_settings.margin_x = 20.0;
+        style.layout_settings.margin_y = 20.0;
+        style.layout_settings.shadow_radius = 4.0;
+        style.layout_settings.border_width = 1.0;
+        style.colors.shadow = super::super::Color::TRANSPARENT;
+        assert_eq!(surface_insets(&style), (10.0, 10.0));
+        let output =
+            compose_scene_output(&input, &InputStatus::default(), &style, test_measure).unwrap();
+        assert_eq!(
+            (output.capture_bounds.x, output.capture_bounds.y),
+            (10.0, 10.0)
+        );
+        assert_eq!(output.capture_bounds.width, output.size().0 - 20.0);
+        style.layout_settings.shadow_offset_x = -3.0;
+        style.layout_settings.shadow_offset_y = 1.0;
+        assert_eq!(surface_insets(&style), (11.0, 9.0));
+        style.colors.shadow = super::super::Color(0, 0, 0, 100);
+        let output =
+            compose_scene_output(&input, &InputStatus::default(), &style, test_measure).unwrap();
+        assert_eq!(
+            output.capture_bounds,
+            Rect {
+                width: output.size().0,
+                height: output.size().1,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn fullscreen_keeps_legacy_shadow_insets_inside_the_work_area() {
+        let mut style = CompositionStyle::default();
+        style.layout = CompositionLayout::VerticalFullscreen;
+        style.work_area_size = (640.0, 480.0);
+        style.layout_settings.shadow_radius = 4.0;
+        style.layout_settings.border_width = 1.0;
+        style.colors.shadow = super::super::Color::TRANSPARENT;
+        style.layout_settings.margin_x = 20.0;
+        style.layout_settings.margin_y = 20.0;
+        let output = compose_scene_output(
+            &compatibility_input(),
+            &InputStatus::default(),
+            &style,
+            test_measure,
+        )
+        .unwrap();
+        assert_eq!(output.size(), (640.0, 480.0));
+        let panel = Rect {
+            x: 10.0,
+            y: 10.0,
+            width: 620.0,
+            height: 460.0,
+        };
+        assert!(
+            matches!(output.scene.nodes.first(), Some(SceneNode::FillRect { rect, .. }) if *rect == panel)
+        );
+        assert_eq!(output.capture_bounds, panel);
+    }
+
+    #[test]
+    fn configured_candidate_spacing_is_not_padded_twice() {
+        let mut style = CompositionStyle::default();
+        style.candidate_spacing = 12.0;
+        style.layout_settings.hilite_padding_y = 3.0;
+        let output = compose_scene_output(
+            &compatibility_input(),
+            &InputStatus::default(),
+            &style,
+            test_measure,
+        )
+        .unwrap();
+        let first = output.candidate_hits[0].1;
+        let second = output.candidate_hits[1].1;
+        assert!((second.y - first.y - first.height - 6.0).abs() < 0.001);
+    }
 
     #[test]
     fn role_rectangles_obey_alignment_with_automatic_and_explicit_line_metrics() {

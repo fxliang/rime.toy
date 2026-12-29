@@ -735,7 +735,7 @@ mod tests {
     fn app_styles_validate_unused_rules_case_duplicates_and_schema_app_combinations() {
         for text in [
             "[backends.legacy.app_styles.'x.exe']\nunknown=true",
-            "[backends.legacy.app_styles.'x.exe']\nfont_point=0",
+            "[backends.legacy.app_styles.'x.exe']\nfont_point=nan",
             "[backends.legacy.app_styles.'x.exe']\nfont_files=['x.ttf']",
             "[backends.legacy.app_styles.'x.exe']\ncolor_scheme='missing'",
             "[backends.legacy.app_styles.'*.exe']",
@@ -749,6 +749,63 @@ mod tests {
         }
         let config: UiConfig = toml::from_str("[backends.future.app_styles]\n'*.exe'=3").unwrap();
         assert!(config.resolve_legacy().is_ok());
+    }
+
+    #[test]
+    fn compatibility_corrections_run_after_schema_and_application_overlays() {
+        let config: UiConfig = toml::from_str(
+            r#"
+            [backends.legacy.style]
+            font_point=-18
+            [backends.legacy.style.layout]
+            min_width=-100
+            max_width=-400
+            border_width=-2
+            [backends.legacy.schema_styles.test]
+            font_point=0
+            label_font_point=-9
+            [backends.legacy.schema_styles.test.layout]
+            min_width=-200
+            [backends.legacy.app_styles.'edit.exe']
+            comment_font_point=-15
+            [backends.legacy.app_styles.'edit.exe'.layout]
+            max_width=-300
+            border=-4
+        "#,
+        )
+        .unwrap();
+        let resolved = config.resolve_legacy().unwrap();
+        let global = resolved.global_style();
+        assert_eq!(
+            (
+                global.font_size,
+                global.label_font_size,
+                global.comment_font_size
+            ),
+            (16.0, 24.0, 24.0)
+        );
+        let combined = resolved.style_for_application("test", Some("edit.exe"));
+        assert_eq!(
+            (
+                combined.font_size,
+                combined.label_font_size,
+                combined.comment_font_size
+            ),
+            (16.0, 12.0, 20.0)
+        );
+        assert_eq!(
+            (
+                combined.layout_settings.min_width,
+                combined.layout_settings.max_width,
+                combined.layout_settings.border_width
+            ),
+            (200.0, 300.0, 4.0)
+        );
+        assert_eq!(resolved.style_for("test").comment_font_size, 0.0);
+        assert_eq!(
+            config.backends["legacy"]["style"]["font_point"].as_integer(),
+            Some(-18)
+        );
     }
 
     #[test]
@@ -856,7 +913,7 @@ mod tests {
     #[test]
     fn unused_schema_styles_are_strictly_validated_and_errors_identify_the_schema() {
         for patch in [
-            "font_point=0",
+            "font_point=nan",
             "font_point='large'",
             "unknown=true",
             "color_scheme='missing'",
@@ -967,6 +1024,11 @@ mod tests {
             (2.0, 9.0)
         );
         fs::write(&path, "[backends.legacy.style]\nfont_point=-1").unwrap();
+        assert_eq!(
+            UiConfig::reload_legacy_style(&path).unwrap().font_size,
+            16.0
+        );
+        fs::write(&path, "[backends.legacy.style]\nfont_point=-inf").unwrap();
         let error = UiConfig::load_legacy_style(&path).unwrap_err().to_string();
         assert!(error.contains(&path.display().to_string()));
         fs::remove_file(&path).unwrap();
@@ -1002,7 +1064,7 @@ candidate_spacing = 5
     fn unsupported_fields_backends_and_ranges_report_errors() {
         for text in [
             "backend = 'lua'",
-            "[backends.legacy.style]\nfont_point = 0",
+            "[backends.legacy.style]\nfont_point = 257",
             "[backends.legacy.style]\nshadow_radius = 5",
             "[backends.legacy.style.layout]\nmin_width = 400\nmax_width = 200",
             "[backends.legacy.style]\ncolor_scheme = 'missing'",

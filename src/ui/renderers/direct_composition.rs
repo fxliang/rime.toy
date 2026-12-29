@@ -492,8 +492,8 @@ impl DirectCompositionRenderer {
                 .CreateSolidColorBrush(&to_d2d_scene_color(color), None)?
         };
         unsafe {
-            if corner_style == CornerStyle::Continuous {
-                let path = continuous_corner_path(&self.d2d, rect, radius)?;
+            if corner_style != CornerStyle::Circular {
+                let path = rounded_corner_path(&self.d2d, rect, radius, [true; 4], corner_style)?;
                 self.d2d.FillGeometry(&path, &brush, None);
             } else {
                 self.d2d
@@ -516,8 +516,8 @@ impl DirectCompositionRenderer {
                 .CreateSolidColorBrush(&to_d2d_scene_color(color), None)?
         };
         unsafe {
-            if corner_style == CornerStyle::Continuous {
-                let path = continuous_corner_path(&self.d2d, rect, radius)?;
+            if corner_style != CornerStyle::Circular {
+                let path = rounded_corner_path(&self.d2d, rect, radius, [true; 4], corner_style)?;
                 self.d2d.DrawGeometry(&path, &brush, width, None);
             } else {
                 self.d2d
@@ -539,7 +539,16 @@ impl DirectCompositionRenderer {
         if blur <= 0.0 || color.alpha == 0 {
             return Ok(());
         }
-        draw_shadow(&self.d2d, rect, radius, blur, offset, color, corner_style)
+        draw_shadow(
+            &self.d2d,
+            rect,
+            radius,
+            blur,
+            offset,
+            color,
+            corner_style,
+            [true; 4],
+        )
     }
 
     fn draw_icon_resource(
@@ -586,6 +595,55 @@ impl DirectCompositionRenderer {
         corner_style: CornerStyle,
     ) -> windows::core::Result<()> {
         match node {
+            SceneNode::RoundedCorners { corners, child } => {
+                let (rect, radius, color, stroke) = match child.as_ref() {
+                    SceneNode::FillRect {
+                        rect,
+                        corner_radius,
+                        color,
+                    } => (*rect, *corner_radius, *color, None),
+                    SceneNode::StrokeRect {
+                        rect,
+                        corner_radius,
+                        color,
+                        width,
+                    } => (*rect, *corner_radius, *color, Some(*width)),
+                    SceneNode::Shadow {
+                        rect,
+                        corner_radius,
+                        color,
+                        blur,
+                        offset,
+                    } => {
+                        return draw_shadow(
+                            &self.d2d,
+                            *rect,
+                            *corner_radius,
+                            *blur,
+                            *offset,
+                            *color,
+                            corner_style,
+                            *corners,
+                        );
+                    }
+                    _ => {
+                        return Err(Error::new(
+                            windows::Win32::Foundation::E_INVALIDARG,
+                            "invalid per-corner primitive",
+                        ));
+                    }
+                };
+                let path = rounded_corner_path(&self.d2d, rect, radius, *corners, corner_style)?;
+                unsafe {
+                    brush.SetColor(&to_d2d_scene_color(color));
+                    if let Some(width) = stroke {
+                        self.d2d.DrawGeometry(&path, brush, width, None);
+                    } else {
+                        self.d2d.FillGeometry(&path, brush, None);
+                    }
+                }
+                Ok(())
+            }
             SceneNode::FillRect {
                 rect,
                 color,
@@ -836,6 +894,7 @@ fn draw_shadow(
     offset: (f32, f32),
     color: SceneColor,
     corner_style: CornerStyle,
+    corners: [bool; 4],
 ) -> windows::core::Result<()> {
     unsafe {
         let padding = (3.0 * blur).ceil();
@@ -856,8 +915,14 @@ fn draw_shadow(
             y: padding,
             ..rect
         };
-        let path = if corner_style == CornerStyle::Continuous {
-            Some(continuous_corner_path(context, shadow_rect, radius)?)
+        let path = if corner_style != CornerStyle::Circular || corners != [true; 4] {
+            Some(rounded_corner_path(
+                context,
+                shadow_rect,
+                radius,
+                corners,
+                corner_style,
+            )?)
         } else {
             None
         };
@@ -910,48 +975,83 @@ fn rounded_rect(rect: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
 /// A continuous-corner approximation using a cubic whose curvature eases in
 /// from the straight edge. It has the same bounding box as the legacy arc but
 /// avoids the visible tangent jump at the edge/corner join.
-fn continuous_corner_path(
+fn rounded_corner_path(
     context: &ID2D1DeviceContext1,
     rect: Rect,
     radius: f32,
+    corners: [bool; 4],
+    style: CornerStyle,
 ) -> windows::core::Result<windows::Win32::Graphics::Direct2D::ID2D1PathGeometry> {
+    use windows::Win32::Graphics::Direct2D::{
+        Common::D2D_SIZE_F, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    };
     let radius = radius.min(rect.width / 2.0).min(rect.height / 2.0).max(0.0);
-    let l = rect.x;
-    let t = rect.y;
-    let r = rect.x + rect.width;
-    let b = rect.y + rect.height;
+    let radii = corners.map(|rounded| if rounded { radius } else { 0.0 });
+    let [tl, tr, br, bl] = radii;
+    let q = if style == CornerStyle::Legacy {
+        0.382
+    } else {
+        0.42
+    };
+    let (l, t, r, b) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    let p = |x, y| windows_numerics::Vector2 { x, y };
     let factory = unsafe { context.GetFactory()? };
     let path = unsafe { factory.CreatePathGeometry()? };
     let sink = unsafe { path.Open()? };
-    let p = |x: f32, y: f32| windows_numerics::Vector2 { x, y };
-    let q = radius * 0.42;
     unsafe {
-        sink.SetFillMode(windows::Win32::Graphics::Direct2D::Common::D2D1_FILL_MODE_WINDING);
-        sink.BeginFigure(p(l + radius, t), D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(p(r - radius, t));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: p(r - q, t),
-            point2: p(r, t + q),
-            point3: p(r, t + radius),
-        });
-        sink.AddLine(p(r, b - radius));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: p(r, b - q),
-            point2: p(r - q, b),
-            point3: p(r - radius, b),
-        });
-        sink.AddLine(p(l + radius, b));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: p(l + q, b),
-            point2: p(l, b - q),
-            point3: p(l, b - radius),
-        });
-        sink.AddLine(p(l, t + radius));
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: p(l, t + q),
-            point2: p(l + q, t),
-            point3: p(l + radius, t),
-        });
+        sink.BeginFigure(p(l + tl, t), D2D1_FIGURE_BEGIN_FILLED);
+        for (radius, start, end, control1, control2) in [
+            (
+                tr,
+                p(r - tr, t),
+                p(r, t + tr),
+                p(r - tr * q, t),
+                p(r, t + tr * q),
+            ),
+            (
+                br,
+                p(r, b - br),
+                p(r - br, b),
+                p(r, b - br * q),
+                p(r - br * q, b),
+            ),
+            (
+                bl,
+                p(l + bl, b),
+                p(l, b - bl),
+                p(l + bl * q, b),
+                p(l, b - bl * q),
+            ),
+            (
+                tl,
+                p(l, t + tl),
+                p(l + tl, t),
+                p(l, t + tl * q),
+                p(l + tl * q, t),
+            ),
+        ] {
+            sink.AddLine(start);
+            if radius == 0.0 {
+                sink.AddLine(end);
+            } else if style != CornerStyle::Circular {
+                sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                    point1: control1,
+                    point2: control2,
+                    point3: end,
+                });
+            } else {
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: end,
+                    size: D2D_SIZE_F {
+                        width: radius,
+                        height: radius,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+            }
+        }
         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
         sink.Close()?;
     }
@@ -1302,6 +1402,7 @@ impl UiRenderer for DirectCompositionRenderer {
     }
     fn capabilities(&self) -> SceneRendererCapabilities {
         SceneRendererCapabilities {
+            per_corner_rounding: true,
             acrylic_background: false,
             vertical_text: true,
             text_wrapping: true,
@@ -1633,6 +1734,109 @@ mod tests {
     use super::*;
     use crate::ui::render::Size;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+
+    #[test]
+    fn per_corner_paths_and_shadow_scenes_render_at_fractional_dpi() -> windows::core::Result<()> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        }
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) {
+                unsafe { CoUninitialize() };
+            }
+        }
+        let _apartment = Apartment;
+        let mut renderer = DirectCompositionRenderer::new()?;
+        renderer.set_suppress_show(true);
+        let rect = Rect {
+            x: 12.0,
+            y: 12.0,
+            width: 60.0,
+            height: 40.0,
+        };
+        let color = SceneColor {
+            red: 40,
+            green: 80,
+            blue: 120,
+            alpha: 160,
+        };
+        for style in [
+            CornerStyle::Legacy,
+            CornerStyle::Circular,
+            CornerStyle::Continuous,
+        ] {
+            for mask in 0..16 {
+                let corners = std::array::from_fn(|i| mask & (1 << i) != 0);
+                let path = rounded_corner_path(&renderer.d2d, rect, 10.0, corners, style)?;
+                for (i, (x, y)) in [
+                    (12.25, 12.25),
+                    (71.75, 12.25),
+                    (71.75, 51.75),
+                    (12.25, 51.75),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let inside = unsafe {
+                        path.FillContainsPoint(windows_numerics::Vector2 { x, y }, None, 0.01)?
+                    };
+                    assert_eq!(
+                        inside.as_bool(),
+                        !corners[i],
+                        "{style:?} mask={mask} corner={i}"
+                    );
+                }
+                let scene = RenderScene {
+                    size: Size {
+                        width: 100.0,
+                        height: 80.0,
+                    },
+                    nodes: [
+                        SceneNode::Shadow {
+                            rect,
+                            color,
+                            blur: 3.0,
+                            offset: (-2.0, 3.0),
+                            corner_radius: 10.0,
+                        },
+                        SceneNode::FillRect {
+                            rect,
+                            color,
+                            corner_radius: 10.0,
+                        },
+                        SceneNode::StrokeRect {
+                            rect,
+                            color,
+                            width: 1.0,
+                            corner_radius: 10.0,
+                        },
+                    ]
+                    .into_iter()
+                    .map(|child| SceneNode::RoundedCorners {
+                        corners,
+                        child: Box::new(child),
+                    })
+                    .collect(),
+                    ..Default::default()
+                };
+                for scale in [1.0, 1.25, 1.5] {
+                    renderer.present(
+                        SurfaceId::Main,
+                        &scene,
+                        RenderPresentation {
+                            size: (100.0, 80.0),
+                            scale: Some(scale),
+                            corner_style: style,
+                            explicit_origin: Some((0, 0)),
+                            ..Default::default()
+                        },
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn registered_icon_keys_are_opaque_and_propagate_to_surfaces() -> windows::core::Result<()> {
